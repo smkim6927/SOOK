@@ -52,6 +52,11 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(persistent["stateful_switching_accuracy"]["hits"], 1)
         self.assertEqual(destructive["reactivation_accuracy"]["hits"], 0)
         self.assertLess(destructive["mean_stored_records"], persistent["mean_stored_records"])
+        # Same rule as the resolver: its errors come from deleted records, never from stale picks,
+        # so it cannot coincide with append-only.
+        self.assertEqual(destructive["suppression_leakage"]["hits"], 0)
+        appended = [r["selected"] for r in run_episode(self.early, "append_only")]
+        self.assertNotEqual(appended, [r["selected"] for r in run_episode(self.early, "hard_forgetting")])
 
     def test_half_open_condition_and_abstention(self):
         rows = list(run_episode(self.early, "temporal_resolver"))
