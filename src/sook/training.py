@@ -1,10 +1,11 @@
 """Supervise the selection head against gold IDs on the synthetic training split."""
+import math
 from random import Random
 
 from sook.models import FEATURES, TemporalGate, candidate_features
 
 
-def train(episodes, seed=911, epochs=18):
+def train(episodes, seed=911, epochs=18, on_epoch=None):
     if epochs < 1:
         raise ValueError("epochs must be positive")
     examples = []
@@ -22,8 +23,14 @@ def train(episodes, seed=911, epochs=18):
     for epoch in range(epochs):
         rng.shuffle(examples)
         rate = 0.08 / (1 + 0.12 * epoch)
+        loss = 0.
         for features, target in examples:
-            delta = rate * (target - model.probability(features))
+            p = model.probability(features)
+            if on_epoch is not None:
+                loss -= math.log(max(1e-15, p if target else 1. - p))
+            delta = rate * (target - p)
             for i, feature in enumerate(features):
                 model.weights[i] += delta * feature
+        if on_epoch is not None:
+            on_epoch(epoch + 1, loss / len(examples), rate, len(examples))
     return model

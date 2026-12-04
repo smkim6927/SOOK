@@ -44,3 +44,33 @@ def summarize(rows):
         "bitemporal_unchanged": rate(joint(g) for g in pairs if g[0]["gold"] == g[1]["gold"]),
         "mean_stored_records": mean(r["bank_size"] for r in rows),
     }
+
+
+class EpisodeMetrics:
+    """Accumulate complete groups and weight each rate by its own denominator."""
+
+    def __init__(self):
+        self.hits = defaultdict(int)
+        self.counts = defaultdict(int)
+        self.stored_records = 0
+        self.queries = 0
+        self.input_tokens = 0
+
+    def update(self, rows):
+        for name, score in summarize(rows).items():
+            if name != "mean_stored_records":
+                self.hits[name] += score["hits"]
+                self.counts[name] += score["n"]
+        self.queries += len(rows)
+        self.input_tokens += sum(row.get("input_tokens", 0) for row in rows)
+        self.stored_records += sum(row["bank_size"] for row in rows)
+
+    def scores(self):
+        result = {name: {"hits": self.hits[name], "n": n,
+                         "rate": self.hits[name] / n if n else None}
+                  for name, n in self.counts.items()}
+        result["mean_stored_records"] = self.stored_records / self.queries
+        if self.input_tokens:
+            result["total_input_tokens"] = self.input_tokens
+            result["mean_input_tokens"] = self.input_tokens / self.queries
+        return result
