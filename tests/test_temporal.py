@@ -1,13 +1,22 @@
 """Regression checks for time leakage, family isolation, evidence scoring and adapters."""
+import contextlib
 from dataclasses import replace
 from datetime import date
+import hashlib
+from http.client import IncompleteRead
+import importlib.util
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from baselines.selectors import temporal_resolver
+from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
-from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval
+from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval, named_span
+from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
 from benchmarks.schema import Episode
 from benchmarks.timelinegen.generator import generate, make_world
 from benchmarks.timelinegen.validator import validate_episode, validate_split
@@ -52,6 +61,11 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(persistent["stateful_switching_accuracy"]["hits"], 1)
         self.assertEqual(destructive["reactivation_accuracy"]["hits"], 0)
         self.assertLess(destructive["mean_stored_records"], persistent["mean_stored_records"])
+        # Same rule as the resolver: its errors come from deleted records, never from stale picks,
+        # so it cannot coincide with append-only.
+        self.assertEqual(destructive["suppression_leakage"]["hits"], 0)
+        appended = [r["selected"] for r in run_episode(self.early, "append_only")]
+        self.assertNotEqual(appended, [r["selected"] for r in run_episode(self.early, "hard_forgetting")])
 
     def test_half_open_condition_and_abstention(self):
         rows = list(run_episode(self.early, "temporal_resolver"))
@@ -109,17 +123,33 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(UnscorableRange, "no_exclusive_updated_anchor"):
             anchors(old, interval("2020-02-01"))
 
+    @staticmethod
+    def timeconflict_row(before_question="Where in 2001?"):
+        return {"case_id": 2, "requested_rewrite": {"subject": "S"}, "answer": "A", "new_answer": "B",
+                "_raw": {"relation_label": "place", "before_time_range": "2001-01-01",
+                         "after_time_range": "2002-01-01 to ..."},
+                "qa_evaluation": {"before": {"question": [before_question], "answer": "A"},
+                                  "after": {"question": ["Where since 2002?"], "answer": "B"}}}
+
     def test_external_missing_publication_is_valid_time_only(self):
-        row = {"case_id": 2, "requested_rewrite": {"subject": "S"}, "answer": "A", "new_answer": "B",
-               "_raw": {"relation_label": "place", "before_time_range": "2001-01-01",
-                        "after_time_range": "2002-01-01 to ..."},
-               "qa_evaluation": {"before": {"question": ["Where in 2001?"], "answer": "A"},
-                                 "after": {"question": ["Where since 2002?"], "answer": "B"}}}
-        episode = adapt(row, "factual")
+        episode = adapt(self.timeconflict_row(), "factual")
         validate_episode(episode)
         scores = summarize(list(run_episode(episode, "temporal_resolver")))
         self.assertEqual(scores["temporal_conflict_paired_accuracy"]["hits"], 1)
         self.assertIsNone(scores["bitemporal_paired_accuracy"]["rate"])
+
+    def test_inventory_counts_anchors_away_from_the_asked_date(self):
+        self.assertEqual(named_span("In December 2023, who?"), (date(2023, 12, 1), date(2024, 1, 1)))
+        self.assertEqual(named_span("In 1980, who?"), (date(1980, 1, 1), date(1981, 1, 1)))
+        for other in ("In early 2020, who?", "In Spring 2020, who?", "Between 2018 and 2020, who?"):
+            self.assertIsNone(named_span(other))
+        # A one-day fact asked about two years later: the anchor stays on the fact's own day.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "TimeConflict_Factual_1k.jsonl"
+            source.write_text(json.dumps(self.timeconflict_row("In 2003, where?")) + "\n", encoding="utf-8")
+            stats = prepare_timeconflict(source, Path(tmp))
+        self.assertEqual([stats[k] for k in ("before_names_a_date", "before_anchor_outside_named_date",
+                                             "before_gold_misses_named_date")], [1, 1, 1])
 
     def test_native_session_cutoff(self):
         row = {"ID": "p", "Full_Session_Chain": [
@@ -128,6 +158,72 @@ class AdapterTests(unittest.TestCase):
                  "answer": f"value {i}"}]} for i in (1, 2)]}
         qs = list(memconflict_questions(row))
         self.assertEqual([q.context_count for q in qs], [1, 2])
+
+    def test_atoke_pairs_each_edit_with_its_own_history(self):
+        def edit(true, new, period):
+            return {"target_true": {"str": true}, "target_new": {"str": new},
+                    "evaluation": {"time_questions": f"Which club does P play for {period}?"}}
+        row = {"case_id": 7,
+               "requested_rewrite": [edit("A", "B", "from 2001 to 2002"), edit("B", "C", "from 2003 to 2004")],
+               "history_evaluation": [{"time_questions": "Which club did P play for from 2000 to 2001?"},
+                                      {"time_questions": "Which club did P play for from 2001 to 2002?"}]}
+        self.assertEqual([(q.key, q.question, q.answer) for q in atoke_questions(row)], [
+            ("7/0/updated", "Which club does P play for from 2001 to 2002?", "B"),
+            ("7/0/historical", "Which club did P play for from 2000 to 2001?", "A"),
+            ("7/1/updated", "Which club does P play for from 2003 to 2004?", "C"),
+            ("7/1/historical", "Which club did P play for from 2001 to 2002?", "B")])
+        extension = {"case_id": 8, "requested_rewrite": edit("A", "A", "from 2000 to 2005")}
+        self.assertEqual([q.kind for q in atoke_questions(extension)], ["updated"])
+        row["history_evaluation"].pop()
+        with self.assertRaisesRegex(ValueError, "unaligned"):
+            list(atoke_questions(row))
+
+    @unittest.skipUnless(importlib.util.find_spec("rank_bm25"), "needs the data extra (rank-bm25)")
+    def test_longmemeval_gold_is_user_evidence_and_recall_counts_it(self):
+        from evaluation.longmemeval_retrieval import run
+
+        def turn(role, text, evidence=False):
+            return {"role": role, "content": text, "has_answer": evidence}
+        rows = [
+            {"question_id": "q1", "question_type": "t", "question": "where did I park the red car",
+             "haystack_sessions": [[turn("user", "I baked bread today")],
+                                   [turn("user", "I parked the red car on level three", True)],
+                                   [turn("user", "the car keys are in the drawer", True)],
+                                   [turn("user", "nice weather"), turn("assistant", "red car", True)]]},
+            {"question_id": "q2_abs", "question_type": "t", "question": "anything",
+             "haystack_sessions": [[turn("user", "x", True)]]},
+            {"question_id": "q3", "question_type": "t", "question": "what color",
+             "haystack_sessions": [[turn("user", "hello"), turn("assistant", "blue", True)]]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            run(rows, Path(tmp))
+            summary = json.loads((Path(tmp) / "metrics.json").read_text())
+        self.assertEqual((summary["abstention"], summary["without_user_turn_evidence"], summary["evaluated"]),
+                         (1, 1, 1))
+        recall = {key: value["hits"] for key, value in summary["metrics"].items()}
+        # Gold is sessions 1 and 2; session 3's evidence sits in an assistant turn, as upstream scores it.
+        self.assertEqual((recall["recall_any@1"], recall["recall_all@1"], recall["recall_all@5"]), (1, 0, 1))
+
+
+class DataSetupTests(unittest.TestCase):
+    def test_download_retries_a_transfer_cut_off_mid_body(self):
+        spec = importlib.util.spec_from_file_location(
+            "fetch_external", Path(__file__).resolve().parents[1] / "scripts/fetch_external.py")
+        fetch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fetch)
+        body = b"verified bytes"
+        item = {"source": "f.bin", "name": "f.bin", "bytes": len(body),
+                "sha256": hashlib.sha256(body).hexdigest()}
+
+        class CutOff(io.BytesIO):
+            def read(self, *args):
+                raise IncompleteRead(b"")
+        replies = [CutOff(), io.BytesIO(body)]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "RAW", Path(tmp)), \
+                mock.patch.object(fetch, "urlopen", lambda request, timeout: replies.pop(0)), \
+                mock.patch.object(fetch.time, "sleep"):
+            fetch.materialize("toy", {"hf": "org/toy", "revision": "r"}, item)
+            self.assertEqual((Path(tmp) / "toy/f.bin").read_bytes(), body)
 
 
 if __name__ == "__main__":

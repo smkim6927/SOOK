@@ -1,6 +1,7 @@
 """Materialize immutable upstream checkouts and verified local dataset files."""
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +72,7 @@ def materialize(name, spec, item):
                     if not verified(stage, item):
                         raise OSError("incomplete download or SHA-256 mismatch")
                     break
-                except (OSError, URLError) as exc:
+                except (OSError, HTTPException) as exc:  # URLError is an OSError; a cut-off body is not
                     if attempt == 2:
                         raise OSError(f"Could not download {spec['hf']}/{item['source']}: {exc}") from exc
                     time.sleep(2 ** attempt)

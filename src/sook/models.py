@@ -34,8 +34,6 @@ def sigmoid(value):
 @dataclass
 class TemporalGate:
     weights: list[float]
-    threshold: float = 0.5
-    strength: float = 1.
 
     def probability(self, features):
         return sigmoid(sum(w * x for w, x in zip(self.weights, features, strict=True)))
@@ -44,9 +42,8 @@ class TemporalGate:
         scores = []
         for record, features in candidate_features(records, query):
             p = self.probability(features)
-            if p >= self.threshold:
-                score = features[-1] + self.strength * math.log(max(1e-12, p))
-                scores.append((score, record.memory_id))
+            if p >= 0.5:
+                scores.append((features[-1] + math.log(p), record.memory_id))
         if not scores:
             return None
         return max(scores)[1]
@@ -54,13 +51,12 @@ class TemporalGate:
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"features": FEATURES, "weights": self.weights,
-                                   "threshold": self.threshold, "strength": self.strength},
-                                  indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps({"features": FEATURES, "weights": self.weights}, indent=2) + "\n",
+                        encoding="utf-8")
 
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if data.pop("features") != list(FEATURES) or len(data["weights"]) != len(FEATURES):
+        if data["features"] != list(FEATURES) or len(data["weights"]) != len(FEATURES):
             raise ValueError("checkpoint feature schema mismatch")
-        return cls(**data)
+        return cls(data["weights"])

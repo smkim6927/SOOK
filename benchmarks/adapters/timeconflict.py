@@ -2,15 +2,31 @@
 from collections import Counter
 from datetime import date, timedelta
 import json
+import re
 
 from benchmarks.schema import Episode, MemoryRecord, Probe, Query, write_episodes
 from benchmarks.timelinegen.validator import validate_episode
 
 ONE_DAY = timedelta(days=1)
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
+          "September", "October", "November", "December")
+NAMED_DATE = re.compile(r"In (?:([A-Z][a-z]+) )?(\d{4}),")
 
 
 class UnscorableRange(ValueError):
     """An upstream interval cannot identify two unambiguous probes."""
+
+
+def named_span(question):
+    """[start, end) of the month or year an "In [Month] YYYY," question names, else None."""
+    m = NAMED_DATE.match(question)
+    if m is None or (m[1] is not None and m[1] not in MONTHS):
+        return None
+    year = int(m[2])
+    if m[1] is None:
+        return date(year, 1, 1), date(year + 1, 1, 1)
+    month = MONTHS.index(m[1]) + 1
+    return date(year, month, 1), date(year + month // 12, month % 12 + 1, 1)
 
 
 def interval(text):
@@ -83,6 +99,15 @@ def prepare(path, dest):
                 validate_episode(episode)
                 inventory["episodes"] += 1
                 inventory["questions"] += len(episode.probes)
+                # The anchor is picked inside the gold interval; count where it leaves the asked date.
+                before, gold = episode.probes[0].query, episode.records[0]
+                span = named_span(before.text)
+                if span is not None:
+                    start, end = span
+                    inventory["before_names_a_date"] += 1
+                    inventory["before_anchor_outside_named_date"] += not start <= before.valid_at < end
+                    inventory["before_gold_misses_named_date"] += not (
+                        gold.valid_from < end and (gold.valid_until is None or start < gold.valid_until))
                 yield episode
     write_episodes(dest / f"{version}.jsonl", episodes())
     (dest / f"{version}.excluded.jsonl").write_text(

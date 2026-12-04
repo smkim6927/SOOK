@@ -40,5 +40,6 @@ def temporal_resolver(records, query):
     return resolve(records, query, corrections=True)
 
 
-BASELINES = {"replay": replay, "append_only": latest, "hard_forgetting": latest,
+# Hard forgetting reads its deleting store (runner) with the resolver's rule, so deletion is the only difference.
+BASELINES = {"replay": replay, "append_only": latest, "hard_forgetting": temporal_resolver,
              "versioned_rag": versioned_rag, "temporal_resolver": temporal_resolver}
