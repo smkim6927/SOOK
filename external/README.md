@@ -13,6 +13,6 @@
 | `transmem` | `1d7cab87015c` | 상태 전이를 명시하는 검색 비교군 소스. 저자 실험은 Qwen·BGE-M3·Neo4j 서비스 필요 | [Aries-chen/TransMem](https://github.com/Aries-chen/TransMem) |
 | `gnm` | `cfdff746af75` | 자연어 지시로 제어하는 neural memory 참고 | [maxbennett/Generalized-Neural-Memory](https://github.com/maxbennett/Generalized-Neural-Memory) |
 | `memory_r1` | `f5ca10a45a08` | 강화학습 기반 기억 관리 참고 | [yansikuan/memory-r1](https://github.com/yansikuan/memory-r1) |
-| `memo` | `a428adbde4d5` | 연상 기억 모델 참고 | [humancentricart/MeMo](https://github.com/humancentricart/MeMo) |
+| `memo` | `a679d322cf77` | 지식을 별도 기억 모델에 SFT로 넣는 방식(파라메트릭 팔) 참고. 같은 이름의 연상 기억 프로젝트(humancentricart/MeMo)와 다르다 | [arunv3rma/MeMo](https://github.com/arunv3rma/MeMo) |
 
 각 clone에서 upstream README와 라이선스를 확인할 수 있다. SOOK의 초기 데이터 수집은 외부 프로젝트의 학습 패키지를 설치하거나 유료 모델 서비스를 호출할 필요가 없다.
