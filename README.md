@@ -75,3 +75,4 @@ TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다
 - [E1–E4 실험 정의와 모델 범위](docs/protocol.md)
 - [초기 실행 결과](experiments/starter.md)
 - [Qwen3-1.7B paired SFT 설정과 실행 상태](experiments/paired-sft.md)
+- [점검 실행 기록: 재현, ablation, 템플릿 밖 평가](experiments/audit.md)
