@@ -2,7 +2,7 @@
 
 ## 입력과 정답
 
-기억은 `subject, relation, value, text, valid_from, valid_until, recorded_at, supersedes, source_id`와 불투명한 `memory_id`를 갖는다. 조건부 예외에는 `condition`이 붙는다. `valid_at`은 질문이 가리키는 날짜이고 `known_at`은 사용 가능한 정보의 마감 날짜이다. 시간 해상도는 일(day)이다. 평가기는 관측 마감까지의 기록을 저장소에 추가한 뒤 같은 저장소로 다음 질의를 처리한다. 게이트에는 질의와 공개된 기록만 전달한다. gold ID, 억제 대상 목록, 실험 그룹은 채점에 사용한다.
+기억은 `subject, relation, value, text, valid_from, valid_until, recorded_at, supersedes, source_id`와 불투명한 `memory_id`를 갖는다. 조건부 예외에는 `condition`이 붙는다. `valid_at`은 질문이 가리키는 날짜이고(TimeConflict는 예외로, gold 구간에서 고른 기준일이다. [데이터 문서](../data/README.md) 참고) `known_at`은 사용 가능한 정보의 마감 날짜이다. 시간 해상도는 일(day)이다. 평가기는 관측 마감까지의 기록을 저장소에 추가한 뒤 같은 저장소로 다음 질의를 처리한다. 게이트에는 질의와 공개된 기록만 전달한다. gold ID, 억제 대상 목록, 실험 그룹은 채점에 사용한다.
 
 두 날짜가 필요한 사례는 다음과 같다. 최초 공지는 변경 효력일을 12일로 잡았다. 16일에 도착한 정정이 효력일을 9일 또는 11일로 바꾼다. 10일의 지정 장소를 물으면, 15일까지 알던 정보로는 두 조건에서 모두 원래 장소가 정답이다. 16일까지 알게 된 정보를 쓰면 9일 조건에서만 답이 바뀐다. 정정 이전 기록은 그대로 보존한다.
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | E1 Temporal Conflict | 동일 사건의 before/after에서 근거 ID를 각각 선택한다. pair 점수는 둘 다 맞은 사건 비율이다. | TimeConflict factual, fictional 각각 |
 | E2 Reversible Suppression | 현재 질의에서 적절한 근거를 선택한 후 과거 질의에서 묵은 근거를 되살렸는지 두 선택을 함께 확인한다. | TimelineGen |
-| E3 Stateful Switching | 같은 마감 시각과 같은 저장소에서 현재 → 과거 → 현재 세 질의를 모두 맞힌 비율이다. | TimelineGen |
+| E3 Stateful Switching | 같은 마감 시각과 같은 저장소에서 현재 → 과거 → 현재 세 질의를 모두 맞힌 비율이다. 세 번째 질의는 첫 질의의 반복이므로, 질의 사이에 상태를 갖지 않는 방법에서는 E2와 값이 같다. | TimelineGen |
 | E4 Bitemporal Reasoning | 대상 날짜를 고정하고 정보 마감만 바꾼 두 응답을 함께 채점한다. 정정 후 답이 바뀌는 쌍과 유지되는 쌍도 각각 집계한다. | TimelineGen |
 
 ## 게이트와 비교군
@@ -21,7 +21,7 @@
 |---|---|
 | Replay | 관측한 전체 기록에서 키와 어휘의 관련도가 가장 높은 근거를 고른다. |
 | Append-only | 모든 기록을 보존하고 같은 키·호환 조건에서 가장 최근에 도착한 기록을 고른다. |
-| Hard Forgetting | 키·조건마다 새 기록이 오면 직전 기록을 버린다. 남은 후보에서 최근 도착 순으로 선택한다. |
+| Hard Forgetting | 키·조건마다 새 기록이 오면 직전 기록을 버린다. 남은 기록에 Temporal Resolver와 같은 규칙을 쓰므로 Resolver와는 삭제 여부만 다르다. |
 | Versioned RAG | 유효기간이 맞는 후보 중 더 구체적인 조건, 더 최근 효력일, 더 최근 기록 시각 순으로 선택한다. |
 | Temporal Resolver | 같은 순위를 사용하면서 관측 마감까지 명시적으로 철회된 이전 버전을 후보에서 제외한다. |
 | Oracle | gold ID를 그대로 반환해 지표와 데이터 계약을 검증한다. |
