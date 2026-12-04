@@ -147,8 +147,9 @@ def run_experiment(args):
     evaluation = list(read_episodes(args.data))
     if not evaluation or len({(ep.source, ep.split) for ep in evaluation}) != 1:
         raise ValueError("provide a single nonempty held-out evaluation split")
-    if evaluation[0].source != "timelinegen" or evaluation[0].split not in ("dev", "test"):
-        raise ValueError("paired SFT evaluation expects TimelineGen dev or test")
+    # Any held-out split may be scored (TimelineGen dev/test, stress timelines, external probes).
+    if evaluation[0].split == "train":
+        raise ValueError("paired SFT evaluation expects a held-out split, not train")
     training = list(read_episodes(args.train)) if args.command == "train" else []
     validate_split(training + evaluation)
     pairs = training_pairs(training) if args.command == "train" else []

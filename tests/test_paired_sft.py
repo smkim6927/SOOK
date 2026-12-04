@@ -1,4 +1,5 @@
 """Exercise the training and reload CLI without downloading pretrained weights."""
+from dataclasses import replace
 from importlib.util import find_spec
 import json
 from pathlib import Path
@@ -62,3 +63,16 @@ class CheckpointTests(unittest.TestCase):
             scores = json.loads((reload / "adapted/metrics.json").read_text())["methods"]["paired_sft"]
             self.assertEqual(scores["total_input_tokens"], sum(r["input_tokens"] for r in data))
             self.assertEqual(scores["evidence_accuracy"]["n"], 9)
+            # Held-out timelines from another source load the same adapter; training data does not.
+            stress_file = root / "stress.jsonl"
+            write_episodes(stress_file, [replace(make_world(3, "test", 911, True), source="stress")])
+            with patch("sys.argv", ["sook-paired", "evaluate", "--data", str(stress_file), "--device", "cpu",
+                                    "--adapter", str(output / "adapter"), "--output", str(root / "stress")]):
+                main()
+            stress = json.loads((root / "stress/adapted/metrics.json").read_text())
+            self.assertEqual((stress["source"], stress["methods"]["paired_sft"]["evidence_accuracy"]["n"]),
+                             ("stress", 9))
+            with patch("sys.argv", ["sook-paired", "evaluate", "--data", str(train_file), "--device", "cpu",
+                                    "--adapter", str(output / "adapter"), "--output", str(root / "leak")]), \
+                    self.assertRaisesRegex(ValueError, "held-out split"):
+                main()
