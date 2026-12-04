@@ -35,7 +35,7 @@ dev는 Replay 62, Append-only 31, Hard Forgetting 52, Versioned RAG 97/140이고
 
 ## Qwen3-1.7B
 
-2026-12-04에 CPU 4 vCPU(AMX-BF16), bfloat16에서 실행했다. 모든 학습은 seed 911, LoRA rank 8, 학습률 0.0002이다. "모든 질의"는 `--train-probes all`(기본값), "E2·E4만"은 [첫 실행](paired-sft.md)의 `--train-probes e2e4`이다. 다양화 train 1 epoch는 204 step(420질의 중 동일 입력인 E3 세 번째 질의를 뺀 384질의)이고, 3 epoch는 같은 데이터를 세 번 돈다. 표의 값은 근거 ID 일치이다.
+2026-12-04에 CPU 4 vCPU(AMX-BF16), bfloat16에서 실행했다. 모든 학습은 seed 911, LoRA rank 8, 학습률 0.0002이다. "모든 질의"는 `--train-probes all`(기본값), "E2·E4만"은 [첫 실행](paired-sft.md)의 `--train-probes e2e4`이다. 다양화 train 1 epoch는 204 step, 372질의이다(420질의에서 입력이 첫 질의와 같은 E3 세 번째 질의 48개를 뺌)이고, 3 epoch는 같은 데이터를 세 번 돈다. 표의 값은 근거 ID 일치이다.
 
 | 학습 데이터 | epoch | 고정 test (108) | 다양화 test (140) | heldout (190) |
 |---|---:|---:|---:|---:|
