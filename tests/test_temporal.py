@@ -15,7 +15,8 @@ from unittest import mock
 from baselines.selectors import temporal_resolver
 from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
-from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval
+from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval, named_span
+from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
 from benchmarks.schema import Episode
 from benchmarks.timelinegen.generator import generate, make_world
 from benchmarks.timelinegen.validator import validate_episode, validate_split
@@ -122,17 +123,33 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(UnscorableRange, "no_exclusive_updated_anchor"):
             anchors(old, interval("2020-02-01"))
 
+    @staticmethod
+    def timeconflict_row(before_question="Where in 2001?"):
+        return {"case_id": 2, "requested_rewrite": {"subject": "S"}, "answer": "A", "new_answer": "B",
+                "_raw": {"relation_label": "place", "before_time_range": "2001-01-01",
+                         "after_time_range": "2002-01-01 to ..."},
+                "qa_evaluation": {"before": {"question": [before_question], "answer": "A"},
+                                  "after": {"question": ["Where since 2002?"], "answer": "B"}}}
+
     def test_external_missing_publication_is_valid_time_only(self):
-        row = {"case_id": 2, "requested_rewrite": {"subject": "S"}, "answer": "A", "new_answer": "B",
-               "_raw": {"relation_label": "place", "before_time_range": "2001-01-01",
-                        "after_time_range": "2002-01-01 to ..."},
-               "qa_evaluation": {"before": {"question": ["Where in 2001?"], "answer": "A"},
-                                 "after": {"question": ["Where since 2002?"], "answer": "B"}}}
-        episode = adapt(row, "factual")
+        episode = adapt(self.timeconflict_row(), "factual")
         validate_episode(episode)
         scores = summarize(list(run_episode(episode, "temporal_resolver")))
         self.assertEqual(scores["temporal_conflict_paired_accuracy"]["hits"], 1)
         self.assertIsNone(scores["bitemporal_paired_accuracy"]["rate"])
+
+    def test_inventory_counts_anchors_away_from_the_asked_date(self):
+        self.assertEqual(named_span("In December 2023, who?"), (date(2023, 12, 1), date(2024, 1, 1)))
+        self.assertEqual(named_span("In 1980, who?"), (date(1980, 1, 1), date(1981, 1, 1)))
+        for other in ("In early 2020, who?", "In Spring 2020, who?", "Between 2018 and 2020, who?"):
+            self.assertIsNone(named_span(other))
+        # A one-day fact asked about two years later: the anchor stays on the fact's own day.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "TimeConflict_Factual_1k.jsonl"
+            source.write_text(json.dumps(self.timeconflict_row("In 2003, where?")) + "\n", encoding="utf-8")
+            stats = prepare_timeconflict(source, Path(tmp))
+        self.assertEqual([stats[k] for k in ("before_names_a_date", "before_anchor_outside_named_date",
+                                             "before_gold_misses_named_date")], [1, 1, 1])
 
     def test_native_session_cutoff(self):
         row = {"ID": "p", "Full_Session_Chain": [
