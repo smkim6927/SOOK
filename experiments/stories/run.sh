@@ -36,3 +36,10 @@ for split in test heldout; do
 done
 done_ "$out/sft-stories-on-fixed-test/adapted" || $sft evaluate --data "$fixed/test.jsonl" \
     --adapter "$out/sft-stories/adapter" --output "$out/sft-stories-on-fixed-test"
+# 3. Same varied training for three epochs.
+done_ "$out/sft-stories-3ep/adapted" || $sft train --train "$data/train.jsonl" --data "$data/dev.jsonl" \
+    --epochs 3 --output "$out/sft-stories-3ep"
+for split in test heldout; do
+    done_ "$out/sft-stories-3ep-on-stories-$split/adapted" || $sft evaluate --data "$data/$split.jsonl" \
+        --adapter "$out/sft-stories-3ep/adapter" --output "$out/sft-stories-3ep-on-stories-$split"
+done
