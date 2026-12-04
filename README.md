@@ -2,7 +2,7 @@
 
 SOOK는 같은 기억을 현재 질의에서는 억제하고 과거 질의에서는 다시 선택할 수 있는지 평가한다. 예를 들어 장소 변경 공지가 뒤늦게 정정되면, 같은 날짜의 인수 장소라도 **언제까지 알려진 정보를 쓰느냐**에 따라 답과 근거가 달라질 수 있다.
 
-초기 구현은 Python 3.11 이상에서 CPU로 실행할 수 있다. 기본 실험은 표준 라이브러리만 사용한다. 외부 데이터의 Parquet·JSON 읽기와 LongMemEval-S BM25 실행에 필요한 패키지는 별도 가상환경에 설치한다.
+Python 3.11 이상에서 실행한다. 구조화 게이트와 외부 벤치마크는 CPU에서 실행하며, Qwen3-1.7B 실험은 CUDA 또는 CPU에서 실행할 수 있다. 기본 설치에는 터미널 진행률과 W&B 추적에 필요한 패키지가 포함된다.
 
 ## 이 환경에서 첫 실행
 
@@ -27,6 +27,34 @@ sh scripts/evaluate_external.sh
 
 외부 데이터 한 종류만 가져올 때는 `sh scripts/fetch_external.sh --datasets timeconflict`와 `.venv/bin/python scripts/prepare_data.py --datasets timeconflict`를 사용한다. 수집 스크립트는 파일 크기와 SHA-256을 재검사하고, 이미 검증한 파일을 재사용한다.
 
+## W&B와 터미널에서 실험 확인
+
+`sh scripts/setup.sh`로 설치하고, W&B에 기록할 환경에서 아래 명령을 실행한다. `WANDB_ENTITY`를 설정하면 해당 팀에 기록한다. 각 실행의 대시보드 URL은 터미널에 표시된다.
+
+```sh
+.venv/bin/wandb login
+export WANDB_PROJECT=SOOK WANDB_MODE=online WANDB_RUN_GROUP=seed911
+sh scripts/evaluate.sh
+sh scripts/evaluate_external.sh
+```
+
+CPU 게이트는 epoch별 BCE와 학습률을 기록한다. 각 방법은 완료한 에피소드까지의 답·근거 정확도, 과거 회상, 억제 누출, 재활성화, switching 및 bitemporal pair 성공률을 기록한다. 대시보드에서 예를 들어 `sook_gate/answer_accuracy`와 `sook_gate/evidence_accuracy`를 비교할 수 있다. 비율마다 `_hits`와 `_n`이 있으며, 적용 사례가 없는 지표는 분모 0으로 확인한다. LongMemEval-S는 읽은 문항 수, 채점 문항 수, Recall-any/all@1/5/10을 기록한다.
+
+`tqdm`은 학습 epoch·optimizer step, 평가한 방법×에피소드, BM25 원본 문항을 각각 센다. W&B는 CPU 평가의 첫 단위, 이후 10단위마다, 마지막 단위에 누적 점수를 기록한다. 1.7B 평가는 기본적으로 매 에피소드를 기록한다. `SOOK_LOG_EVERY=1`로 모든 평가에서 매번 기록할 수 있다. `WANDB_MODE=offline`은 실행 폴더 아래에 동기화 가능한 기록을 남긴다. `WANDB_MODE=disabled`는 로컬 평가 파일만 생성한다.
+
+## Qwen3-1.7B paired SFT
+
+TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다. 아래 학습 명령은 원본 모델의 dev 점수, LoRA 학습 이력·어댑터, 학습 후 dev 점수를 순서대로 저장한다. 평가 명령은 저장한 어댑터를 읽는다. 같은 명령에서 `--adapter`를 생략하면 원본 모델을 평가한다. 각 실행에는 새 출력 경로를 지정한다.
+
+```sh
+.venv/bin/python -m pip install -e '.[sft,tracking]'
+.venv/bin/python -m sook.paired_sft train --output experiments/runs/sft-911
+.venv/bin/python -m sook.paired_sft evaluate --data data/processed/timelinegen/test.jsonl \
+    --adapter experiments/runs/sft-911/adapter --output experiments/runs/sft-911-test
+```
+
+빠른 점검에는 학습 명령에 `--max-steps 2 --eval-families 1`을 추가한다. 선택된 family의 두 정정 조건을 함께 평가한다. 전체 학습은 한 epoch에 72쌍이다. 대시보드의 `train/loss`는 정답 선택지 한 토큰의 cross-entropy이고, `paired_sft/stateful_switching_accuracy`는 세 질의의 근거를 모두 맞힌 비율이다.
+
 ## 코드와 결과 위치
 
 | 경로 | 내용 |
@@ -46,3 +74,4 @@ sh scripts/evaluate_external.sh
 - [clone 목록과 각 저장소의 용도](external/README.md)
 - [E1–E4 실험 정의와 모델 범위](docs/protocol.md)
 - [초기 실행 결과](experiments/starter.md)
+- [Qwen3-1.7B 학습 전후 결과](experiments/paired-sft.md)

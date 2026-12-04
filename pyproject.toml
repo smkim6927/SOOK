@@ -7,13 +7,16 @@ name = "sook-memory"
 version = "0.1.0"
 description = "Reversible temporal memory selection and evaluation"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["tqdm>=4.66,<5"]
 
 [project.optional-dependencies]
 data = ["pyarrow==22.0.0", "ijson==3.4.0.post0", "rank-bm25==0.2.2"]
+tracking = ["wandb>=0.19,<1"]
+sft = ["torch>=2.4,<3", "transformers==4.56.2", "peft==0.17.1"]
 
 [project.scripts]
 sook = "sook.pipeline:main"
+sook-paired = "sook.paired_sft:main"
 
 [tool.setuptools]
 packages = ["sook", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.timelinegen", "evaluation"]

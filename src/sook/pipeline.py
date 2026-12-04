@@ -1,16 +1,15 @@
 """Generate data, fit the CPU gate, and evaluate independent methods."""
 import argparse
 from collections import Counter
-import json
 from pathlib import Path
 
 from baselines.selectors import BASELINES
 from benchmarks.schema import read_episodes, write_episodes
 from benchmarks.timelinegen.generator import generate
 from benchmarks.timelinegen.validator import validate_split
-from evaluation.metrics import summarize
-from evaluation.runner import run_episode
+from evaluation.runner import evaluate_methods
 from sook.models import TemporalGate
+from sook.tracking import advance, progress, tracking
 from sook.training import train
 
 METHODS = [*BASELINES, "sook_gate", "oracle"]
@@ -22,20 +21,11 @@ def evaluate(args):
     if not episodes or len({(e.source, e.split) for e in episodes}) != 1:
         raise ValueError("evaluation expects a single nonempty source and split per run")
     gate = TemporalGate.load(args.model) if "sook_gate" in args.methods else None
-    args.output.mkdir(parents=True, exist_ok=True)
-    report = {"source": episodes[0].source, "split": episodes[0].split,
-              "episodes": len(episodes), "families": len({e.family_id for e in episodes}),
-              "methods": {}}
-    with (args.output / "predictions.jsonl").open("w", encoding="utf-8") as out:
-        for method in args.methods:
-            rows = [r for ep in episodes for r in run_episode(ep, method, gate)]
-            summary = summarize(rows)
-            report["methods"][method] = summary
-            for row in rows:
-                out.write(json.dumps(row, ensure_ascii=False) + "\n")
-            acc = summary["evidence_accuracy"]
-            print(f"{method:18} {acc['hits']:>5}/{acc['n']}  evidence ID or correct abstention")
-    (args.output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    source, split = episodes[0].source, episodes[0].split
+    config = {"source": source, "split": split, "methods": args.methods,
+              "data": str(args.data), "model": str(args.model) if args.model else None}
+    with tracking(f"{source}-{split}", args.output, config) as run:
+        evaluate_methods(episodes, args.methods, {"sook_gate": gate}, args.output, run)
 
 
 def main():
@@ -63,8 +53,20 @@ def main():
             write_episodes(args.output / f"{split}.jsonl", (e for e in episodes if e.split == split))
         print("Episode counts:", dict(Counter(e.split for e in episodes)))
     elif args.command == "fit":
-        model = train(read_episodes(args.data), seed=args.seed, epochs=args.epochs)
-        model.save(args.output)
+        config = {"source": "timelinegen", "split": "train", "seed": args.seed,
+                  "epochs": args.epochs, "data": str(args.data)}
+        with tracking("cpu-gate-fit", args.output.parent, config) as run, \
+                progress(args.epochs, "CPU gate", "epoch") as bar:
+            if run is not None:
+                run.define_metric("train/*", step_metric="train/epoch")
+
+            def on_epoch(epoch, loss, learning_rate, n):
+                advance(bar, loss=f"{loss:.4f}")
+                if run is not None:
+                    run.log({"train/epoch": epoch, "train/bce": loss,
+                             "train/learning_rate": learning_rate, "train/examples_seen": epoch * n})
+            model = train(read_episodes(args.data), seed=args.seed, epochs=args.epochs, on_epoch=on_epoch)
+            model.save(args.output)
         print(f"Saved structured CPU gate to {args.output}")
     else:
         if "sook_gate" in args.methods and args.model is None:

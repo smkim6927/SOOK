@@ -1,6 +1,10 @@
 """Run selectors on the same public observations. Only the oracle receives gold."""
+import json
+
 from baselines.selectors import BASELINES
+from evaluation.metrics import EpisodeMetrics
 from sook.memory import LatestOnlyBank, MemoryBank
+from sook.tracking import advance, log_scores, progress, reporting_interval
 
 
 def run_episode(episode, method, gate=None):
@@ -15,9 +19,9 @@ def run_episode(episode, method, gate=None):
         records = bank.snapshot(query.known_at)
         if method == "oracle":
             selected = probe.gold_id
-        elif method == "sook_gate":
+        elif method in ("sook_gate", "qwen_base", "paired_sft"):
             if gate is None:
-                raise ValueError("sook_gate needs a fitted checkpoint")
+                raise ValueError(f"{method} needs a selector")
             selected = gate.select(records, query)
         else:
             selected = BASELINES[method](records, query)
@@ -27,7 +31,7 @@ def run_episode(episode, method, gate=None):
             raise ValueError(f"{method} returned an unavailable record: {selected}")
         truth = next((r.value for r in episode.records if r.memory_id == probe.gold_id), None)
         answer = visible[selected].value if selected is not None else None
-        yield {
+        row = {
             "source": episode.source, "split": episode.split, "family": episode.family_id,
             "episode": episode.episode_id, "method": method, "query": query.query_id,
             "valid_at": query.valid_at.isoformat(), "known_at": query.known_at.isoformat(),
@@ -38,3 +42,35 @@ def run_episode(episode, method, gate=None):
             "switch": probe.switch_group, "pair": probe.bitemporal_pair, "valid_pair": probe.valid_time_pair,
             "reactivation": probe.reactivation, "bank_size": len(records),
         }
+        if method in ("qwen_base", "paired_sft"):
+            row["input_tokens"] = gate.input_tokens
+        yield row
+
+
+def evaluate_methods(episodes, methods, selectors, output, run=None, *, default_log_interval=10):
+    """Write predictions and publish cumulative metrics after complete episodes."""
+    output.mkdir(parents=True, exist_ok=True)
+    source, split = episodes[0].source, episodes[0].split
+    report = {"source": source, "split": split, "episodes": len(episodes),
+              "families": len({e.family_id for e in episodes}), "methods": {}}
+    interval = reporting_interval(default_log_interval)
+    with (output / "predictions.jsonl").open("w", encoding="utf-8") as out, \
+            progress(len(episodes) * len(methods), f"{source} {split}", "method-ep") as bar:
+        for method in methods:
+            totals = EpisodeMetrics()
+            if run is not None:
+                run.define_metric(f"{method}/*", step_metric=f"{method}/episodes")
+            for i, episode in enumerate(episodes, 1):
+                rows = list(run_episode(episode, method, selectors.get(method)))
+                totals.update(rows)
+                for row in rows:
+                    out.write(json.dumps(row, ensure_ascii=False) + "\n")
+                advance(bar, method=method)
+                if run is not None and (i == 1 or i % interval == 0 or i == len(episodes)):
+                    log_scores(run, method, totals.scores(), episodes=i, queries=totals.queries)
+            summary = totals.scores()
+            report["methods"][method] = summary
+            acc = summary["evidence_accuracy"]
+            print(f"{method:18} {acc['hits']:>5}/{acc['n']}  evidence ID or correct abstention")
+    (output / "metrics.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
