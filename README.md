@@ -53,7 +53,7 @@ TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다
     --adapter experiments/runs/sft-911/adapter --output experiments/runs/sft-911-test
 ```
 
-빠른 점검에는 학습 명령에 `--max-steps 2 --eval-families 1`을 추가한다. 선택된 family의 두 정정 조건을 함께 평가한다. 전체 학습은 한 epoch에 72쌍이다. 대시보드의 `train/loss`는 정답 선택지 한 토큰의 cross-entropy이고, `paired_sft/stateful_switching_accuracy`는 세 질의의 근거를 모두 맞힌 비율이다.
+빠른 점검에는 학습 명령에 `--max-steps 2 --eval-families 1`을 추가한다. 선택된 family의 두 정정 조건을 함께 평가한다. 전체 학습은 한 epoch에 72쌍이다. 대시보드의 `train/loss`는 정답 선택지 한 토큰의 cross-entropy이고, 학습한 두 쌍은 `paired_sft/reactivation_accuracy`(E2, 현재 후 과거 재선택)와 `paired_sft/bitemporal_paired_accuracy`(E4)로 확인한다. 선택기는 질의마다 새 프롬프트로 답해 질의 사이 상태가 없으므로 `stateful_switching_accuracy`(E3)는 E2와 같은 값이다.
 
 ## 코드와 결과 위치
 
@@ -74,4 +74,4 @@ TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다
 - [clone 목록과 각 저장소의 용도](external/README.md)
 - [E1–E4 실험 정의와 모델 범위](docs/protocol.md)
 - [초기 실행 결과](experiments/starter.md)
-- [Qwen3-1.7B 학습 전후 결과](experiments/paired-sft.md)
+- [Qwen3-1.7B paired SFT 설정과 실행 상태](experiments/paired-sft.md)
