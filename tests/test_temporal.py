@@ -1,7 +1,7 @@
 """Regression checks for time leakage, family isolation, evidence scoring and adapters."""
 import contextlib
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 import hashlib
 from http.client import IncompleteRead
 import importlib.util
@@ -17,7 +17,7 @@ from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
 from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval, named_span
 from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
-from benchmarks.schema import Episode
+from benchmarks.schema import Episode, MemoryRecord, Query
 from benchmarks.timelinegen.generator import generate, make_world
 from benchmarks.timelinegen.validator import validate_episode, validate_split
 from evaluation.metrics import summarize
@@ -107,6 +107,21 @@ class TimelineTests(unittest.TestCase):
             model.save(path)
             self.assertEqual(model, TemporalGate.load(path))
         self.assertTrue(any(w != 0. for w in model.weights))
+
+    def test_gate_ties_follow_record_time_not_identifiers(self):
+        # Two unlinked announcements for the same effective day have identical gate features.
+        gate = train([e for e in generate(30, 911) if e.split == "train"])
+        start = date(2021, 1, 1)
+
+        def record(memory_id, value, valid, written):
+            return MemoryRecord(memory_id, "S", "desk", value, f"The desk for S is {value}.",
+                                start + timedelta(valid), None, start + timedelta(written), None, memory_id)
+        query = Query("q", "What was the desk for S?", "S", "desk", start + timedelta(11), start + timedelta(9))
+        for first, second in (("m1", "m2"), ("m2", "m1")):
+            records = [record("m0", "Old", 0, 0), record(first, "A", 10, 5), record(second, "B", 10, 8)]
+            self.assertEqual(gate.select(records, query), second)
+        same_day = [record("m0", "Old", 0, 0), record("m1", "A", 10, 5), record("m2", "B", 10, 5)]
+        self.assertIsNone(gate.select(same_day, query))
 
 
 class AdapterTests(unittest.TestCase):

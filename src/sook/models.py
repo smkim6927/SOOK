@@ -39,14 +39,22 @@ class TemporalGate:
         return sigmoid(sum(w * x for w, x in zip(self.weights, features, strict=True)))
 
     def select(self, records, query):
-        scores = []
+        scored = []
         for record, features in candidate_features(records, query):
             p = self.probability(features)
             if p >= 0.5:
-                scores.append((features[-1] + math.log(p), record.memory_id))
-        if not scores:
+                scored.append((features[-1] + math.log(p), record))
+        if not scored:
             return None
-        return max(scores)[1]
+        # Equal scores mean the features cannot separate the candidates. Prefer the later
+        # assertion, as the resolver does, never the opaque ID, and abstain on a remaining conflict.
+        best = max(score for score, _ in scored)
+        tied = [record for score, record in scored if score == best]
+        latest = max(record.recorded_at for record in tied)
+        tied = [record for record in tied if record.recorded_at == latest]
+        if len({record.value for record in tied}) > 1:
+            return None
+        return min(record.memory_id for record in tied)
 
     def save(self, path):
         path = Path(path)
