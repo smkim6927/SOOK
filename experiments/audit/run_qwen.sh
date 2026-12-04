@@ -11,7 +11,7 @@ k=${1:-3}
 sft="$py -m sook.paired_sft"
 test=data/processed/timelinegen/test.jsonl
 [ -f experiments/runs/audit/ood/jitter.jsonl ] || "$py" experiments/audit/ood_stress.py
-[ -f "$out/sft-911/adapter/adapter_model.safetensors" ] || $sft train --output "$out/sft-911"
+[ -f "$out/sft-911/adapter/adapter_model.safetensors" ] || $sft train --train-probes e2e4 --output "$out/sft-911"
 [ -f "$out/sft-911-test-base/base/metrics.json" ] || $sft evaluate --data "$test" --output "$out/sft-911-test-base"
 [ -f "$out/sft-911-test/adapted/metrics.json" ] || \
     $sft evaluate --data "$test" --adapter "$out/sft-911/adapter" --output "$out/sft-911-test"

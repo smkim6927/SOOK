@@ -11,7 +11,7 @@ SOOK의 구조화 근거 선택을 Qwen3-1.7B에 한 글자 선택 문제로 학
 
 ## 결과
 
-2026-12-04에 GPU 없이 CPU 4 vCPU(AMX-BF16), bfloat16, torch 2.15.0, transformers 4.56.2, peft 0.17.1로 아래 명령을 실행했다. 72 step 학습은 6분 22초 걸렸고, 12 step 평균 loss는 3.91, 2.07, 1.45, 0.86, 0.64, 1.07이었다. 같은 test 108질의의 CPU 방법 결과는 [starter](starter.md)에 있다(Versioned RAG 72, Temporal Resolver 108).
+아래 표는 E2·E4 쌍만 학습한 첫 실행(`--train-probes e2e4`)이다. 보류·조건부 질의를 포함한 학습과 이야기 다양화 결과는 [다양화 실험](stories.md)에 있다. 2026-12-04에 GPU 없이 CPU 4 vCPU(AMX-BF16), bfloat16, torch 2.15.0, transformers 4.56.2, peft 0.17.1로 아래 명령을 실행했다. 72 step 학습은 6분 22초 걸렸고, 12 step 평균 loss는 3.91, 2.07, 1.45, 0.86, 0.64, 1.07이었다. 같은 test 108질의의 CPU 방법 결과는 [starter](starter.md)에 있다(Versioned RAG 72, Temporal Resolver 108).
 
 | 모델 | split | 근거 일치 | 답 일치 | 억제 대상 선택 ↓ | 과거 회상 | E2 | E4 (바뀜 / 유지) | 보류 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -23,7 +23,7 @@ SOOK의 구조화 근거 선택을 Qwen3-1.7B에 한 글자 선택 문제로 학
 E3는 두 모델 모두 E2와 같다. test에서 에피소드 안 질의 위치별로 보면, 학습한 쌍에 해당하는 위치 0–3은 paired SFT가 12개 중 10, 8, 8, 10개를 맞혔다(원본 2, 3, 4, 0). 학습하지 않은 야간 조건 질의는 2/12, 경계 질의와 복귀 질의는 각각 6/12였다. 학습 쌍에 보류(Z) 정답이 없으므로 보류 질의는 원본 3/12에서 0/12가 되었다. 정답 버전과 같은 값을 가진 묵은 기록을 고른 경우가 있어 답 일치가 근거 일치보다 높다. 템플릿 밖 시간선 평가는 [점검 기록](audit.md)에 있다.
 
 ```sh
-.venv/bin/python -m sook.paired_sft train --output experiments/runs/sft-911
+.venv/bin/python -m sook.paired_sft train --train-probes e2e4 --output experiments/runs/sft-911
 .venv/bin/python -m sook.paired_sft evaluate --data data/processed/timelinegen/test.jsonl \
     --output experiments/runs/sft-911-test-base
 .venv/bin/python -m sook.paired_sft evaluate --data data/processed/timelinegen/test.jsonl \

@@ -32,27 +32,40 @@ def choice_prompt(records, query):
     return "\n".join(lines), {**{letter: key for key, letter in letters.items()}, ABSTAIN: None}
 
 
-def training_pairs(episodes):
-    """Keep one current/history pair and each as-known pair together within a gradient step."""
+def training_pairs(episodes, probes="all"):
+    """Training groups; the prompts of one group share a gradient step.
+
+    "e2e4" keeps the first run's two pairs per episode: the as-known pair (E4) and the
+    current/history half of the switching triplet (E2). "all" adds every other probe of the
+    episode, so abstention and conditional exceptions are trained too. Valid-time pairs stay
+    together, and the triplet's third query, which repeats its first, is left out.
+    """
+    if probes not in ("e2e4", "all"):
+        raise ValueError(f"unknown probe set {probes}")
     pairs = []
     for ep in episodes:
         if (ep.source, ep.split) != ("timelinegen", "train"):
             raise ValueError("paired SFT takes only the TimelineGen training split")
         groups = {}
-        for p in ep.probes:
+        for i, p in enumerate(ep.probes):
             if p.bitemporal_pair is not None:
                 groups.setdefault(("cutoff", p.bitemporal_pair), []).append(p)
             if p.switch_group is not None:
                 groups.setdefault(("switch", p.switch_group), []).append(p)
-        for (kind, _), probes in groups.items():
+            if probes == "all":
+                if p.valid_time_pair is not None:
+                    groups.setdefault(("valid", p.valid_time_pair), []).append(p)
+                elif p.bitemporal_pair is None and p.switch_group is None:
+                    groups[("single", i)] = [p]
+        for (kind, _), members in groups.items():
             if kind == "switch":
-                if len(probes) != 3 or not probes[1].reactivation:
+                if len(members) != 3 or not members[1].reactivation:
                     raise ValueError("expected a current/history/current switching group")
-                probes = probes[:2]
-            if len(probes) != 2:
+                members = members[:2]
+            if kind != "single" and len(members) != 2:
                 raise ValueError("expected a complete pair")
             pair = []
-            for p in probes:
+            for p in members:
                 prompt, choices = choice_prompt(ep.records, p.query)
                 label = next(letter for letter, key in choices.items() if key == p.gold_id)
                 pair.append((prompt, label))
@@ -110,7 +123,7 @@ def fit_pairs(selector, pairs, args, run):
     if args.max_steps is not None:
         total = min(total, args.max_steps)
     selector.model.train()
-    step = 0
+    step = seen = 0
     with (args.output / "training.jsonl").open("w", encoding="utf-8") as history, \
             progress(total, "Paired SFT", "step") as bar:
         for epoch in range(1, args.epochs + 1):
@@ -126,8 +139,9 @@ def fit_pairs(selector, pairs, args, run):
                 loss.backward()
                 optimizer.step()
                 step += 1
+                seen += len(labels)
                 values = {"step": step, "epoch": epoch, "loss": loss.item(), "pairs_seen": step,
-                          "examples_seen": 2 * step, "learning_rate": args.learning_rate,
+                          "examples_seen": seen, "learning_rate": args.learning_rate,
                           "prompt_tokens": selector.input_tokens, "target_tokens": len(labels)}
                 history.write(json.dumps(values) + "\n")
                 history.flush()
@@ -152,7 +166,7 @@ def run_experiment(args):
         raise ValueError("paired SFT evaluation expects a held-out split, not train")
     training = list(read_episodes(args.train)) if args.command == "train" else []
     validate_split(training + evaluation)
-    pairs = training_pairs(training) if args.command == "train" else []
+    pairs = training_pairs(training, args.train_probes) if args.command == "train" else []
     if args.eval_families is not None:
         family_ids = sorted({ep.family_id for ep in evaluation})
         if not 1 <= args.eval_families <= len(family_ids):
@@ -213,6 +227,8 @@ def main():
     common.add_argument("--seed", type=int, default=911)
     fit = commands.add_parser("train", parents=[common])
     fit.add_argument("--train", type=Path, default=Path("data/processed/timelinegen/train.jsonl"))
+    fit.add_argument("--train-probes", choices=["all", "e2e4"], default="all",
+                     help="all probes of each training episode, or only the E2 and E4 pairs")
     fit.add_argument("--epochs", type=int, default=1)
     fit.add_argument("--max-steps", type=int)
     fit.add_argument("--learning-rate", type=float, default=2e-4)

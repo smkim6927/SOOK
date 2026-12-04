@@ -6,6 +6,7 @@ from pathlib import Path
 from baselines.selectors import BASELINES
 from benchmarks.schema import read_episodes, write_episodes
 from benchmarks.timelinegen.generator import generate
+from benchmarks.timelinegen.stories import STORIES
 from benchmarks.timelinegen.validator import validate_split
 from evaluation.runner import evaluate_methods
 from sook.models import TemporalGate
@@ -35,6 +36,11 @@ def main():
     gen.add_argument("--families", type=int, default=30)
     gen.add_argument("--seed", type=int, default=911)
     gen.add_argument("--output", type=Path, default=Path("data/processed/timelinegen"))
+    gen.add_argument("--stories", nargs="+", choices=STORIES,
+                     help="sample these story types and gaps per family (default: the fixed story)")
+    gen.add_argument("--heldout-stories", nargs="+", choices=STORIES, default=[])
+    gen.add_argument("--heldout-families", type=int, default=0,
+                     help="extra families with held-out story types, written to heldout.jsonl")
     fit = sub.add_parser("fit")
     fit.add_argument("--data", type=Path, required=True)
     fit.add_argument("--output", type=Path, required=True)
@@ -47,9 +53,10 @@ def main():
     score.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "generate":
-        episodes = list(generate(args.families, args.seed))
+        episodes = list(generate(args.families, args.seed, args.stories, args.heldout_stories,
+                                 args.heldout_families))
         validate_split(episodes)
-        for split in ("train", "dev", "test"):
+        for split in ("train", "dev", "test", "heldout")[:4 if args.heldout_families else 3]:
             write_episodes(args.output / f"{split}.jsonl", (e for e in episodes if e.split == split))
         print("Episode counts:", dict(Counter(e.split for e in episodes)))
     elif args.command == "fit":

@@ -53,7 +53,15 @@ TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다
     --adapter experiments/runs/sft-911/adapter --output experiments/runs/sft-911-test
 ```
 
-빠른 점검에는 학습 명령에 `--max-steps 2 --eval-families 1`을 추가한다. 선택된 family의 두 정정 조건을 함께 평가한다. 전체 학습은 한 epoch에 72쌍이다. 대시보드의 `train/loss`는 정답 선택지 한 토큰의 cross-entropy이고, 학습한 두 쌍은 `paired_sft/reactivation_accuracy`(E2, 현재 후 과거 재선택)와 `paired_sft/bitemporal_paired_accuracy`(E4)로 확인한다. 선택기는 질의마다 새 프롬프트로 답해 질의 사이 상태가 없으므로 `stateful_switching_accuracy`(E3)는 E2와 같은 값이다.
+빠른 점검에는 학습 명령에 `--max-steps 2 --eval-families 1`을 추가한다. 선택된 family의 두 정정 조건을 함께 평가한다. 기본값은 각 train 에피소드의 모든 질의를 학습하며(보류·조건부 포함, 216 step), `--train-probes e2e4`는 E2·E4 두 쌍만 학습한다(72 step). 대시보드의 `train/loss`는 정답 선택지 한 토큰의 cross-entropy이고, 학습한 두 쌍은 `paired_sft/reactivation_accuracy`(E2, 현재 후 과거 재선택)와 `paired_sft/bitemporal_paired_accuracy`(E4)로 확인한다. 선택기는 질의마다 새 프롬프트로 답해 질의 사이 상태가 없으므로 `stateful_switching_accuracy`(E3)는 E2와 같은 값이다.
+
+## 이야기 유형을 다양화한 TimelineGen
+
+기본 TimelineGen은 모든 family가 같은 상대 날짜에 기록과 질의를 둔다. 아래 명령은 family마다 이야기 유형과 날짜 간격을 새로 뽑은 데이터를 만들고, train/dev/test에 없는 유형(`postpone`, `unlinked`)을 `heldout` split으로 따로 저장한 뒤 CPU 방법을 평가한다. 인자 없이 실행하면 Qwen3-1.7B 학습과 평가까지 이어서 실행한다.
+
+```sh
+sh experiments/stories/run.sh cpu
+```
 
 ## 코드와 결과 위치
 
@@ -76,3 +84,4 @@ TimelineGen을 먼저 생성한 뒤 같은 train/dev/test 분할을 사용한다
 - [초기 실행 결과](experiments/starter.md)
 - [Qwen3-1.7B paired SFT 설정과 실행 상태](experiments/paired-sft.md)
 - [점검 실행 기록: 재현, ablation, 템플릿 밖 평가](experiments/audit.md)
+- [이야기 다양화와 보류·조건부 질의 학습](experiments/stories.md)

@@ -90,6 +90,32 @@ class TimelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "family split leakage"):
             validate_split([self.early, replace(self.late, split="train")])
 
+    def test_varied_stories_hold_out_story_types_and_vary_offsets(self):
+        from collections import Counter
+
+        args = (30, 911, ["retro", "chain", "distractors"], ["postpone", "unlinked"], 10)
+        episodes = list(generate(*args))
+        validate_split(episodes)
+        self.assertEqual(episodes, list(generate(*args)))
+        self.assertEqual(Counter(e.split for e in episodes),
+                         {"train": 36, "dev": 12, "test": 12, "heldout": 20})
+        # Gaps differ between families: the as-known question no longer sits on one offset.
+        offsets = {(e.probes[0].query.valid_at - e.records[0].valid_from).days
+                   for e in episodes if e.split == "test"}
+        self.assertGreater(len(offsets), 3)
+        # Postponed corrections and unlinked restatements occur only in the held-out split.
+        def kinds(e):
+            pairs = {p.bitemporal_pair for p in e.probes}
+            linked = any(r.supersedes for r in e.records)
+            return "postpone" if "postponed" in pairs else "unlinked" if not linked else "other"
+        self.assertEqual({kinds(e) for e in episodes if e.split != "heldout"}, {"other"})
+        self.assertEqual({kinds(e) for e in episodes if e.split == "heldout"}, {"postpone", "unlinked"})
+        for method in ("temporal_resolver", "oracle"):
+            rows = [row for e in episodes for row in run_episode(e, method)]
+            self.assertTrue(all(row["evidence_correct"] for row in rows), method)
+        with self.assertRaisesRegex(ValueError, "must not occur"):
+            list(generate(30, 911, ["retro"], ["retro"], 2))
+
     def test_bitemporal_pair_requires_same_valid_time(self):
         p = self.early.probes[1]
         changed = replace(p, query=replace(p.query, valid_at=self.early.probes[2].query.valid_at))

@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from random import Random
 
 from benchmarks.schema import Episode, MemoryRecord, Probe, Query
+from benchmarks.timelinegen.stories import make_story
 
 PLACES = ("Alder", "Birch", "Cedar", "Elm", "Fir", "Hazel", "Maple", "Pine", "Willow")
 RELATIONS = ("pickup bay", "handover desk", "collection site", "delivery point")
@@ -75,7 +76,32 @@ def make_world(family, split, seed, crosses):
     return Episode(world, family_id, split, "timelinegen", records, tuple(probes))
 
 
-def generate(families=30, seed=911):
-    for number, split in sorted(partition(families, seed).items()):
+def generate(families=30, seed=911, stories=None, heldout_stories=(), heldout_families=0):
+    """Without `stories`, every family uses the fixed story above (the starter benchmark).
+
+    With `stories`, each family draws one story type from `stories.py`, balanced within each
+    split, and its own gaps. `heldout_families` more families with `heldout_stories` form a
+    separate "heldout" split whose story types never occur in train, dev or test.
+    """
+    assignment = partition(families, seed)
+    if not stories:
+        if heldout_families:
+            raise ValueError("held-out story families need --stories")
+        for number, split in sorted(assignment.items()):
+            for crosses in (True, False):
+                yield make_world(number, split, seed, crosses)
+        return
+    if heldout_families and not heldout_stories:
+        raise ValueError("held-out families need held-out story types")
+    if set(stories) & set(heldout_stories):
+        raise ValueError("a held-out story type must not occur in train, dev or test")
+    plan = {}
+    for split in ("train", "dev", "test"):
+        members = sorted(n for n, s in assignment.items() if s == split)
+        Random(f"{seed}/stories/{split}").shuffle(members)
+        plan.update({n: (split, stories[i % len(stories)]) for i, n in enumerate(members)})
+    plan.update({families + i: ("heldout", heldout_stories[i % len(heldout_stories)])
+                 for i in range(heldout_families)})
+    for number, (split, story) in sorted(plan.items()):
         for crosses in (True, False):
-            yield make_world(number, split, seed, crosses)
+            yield make_story(f"family-{number:04d}", story, seed, crosses, split)

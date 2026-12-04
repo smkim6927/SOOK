@@ -17,4 +17,4 @@
 
 **원본 질문 읽기.** TimeConflict 외 5종에는 `questions.jsonl`을 생성한다. 각 줄의 `file`과 0부터 시작하는 `row`가 원본 위치이다. `key`는 원본 사례 안의 질문을 가리키고 `answer`는 평가 레이블이다. MemConflict의 `context_count`는 해당 질문에 공개할 수 있는 `Full_Session_Chain`의 앞부분 길이이다. 원본 프로필·정답 주석을 모델 입력에 섞지 않도록 데이터 처리를 구분했다.
 
-**로컬 생성 데이터.** TimelineGen은 `data/processed/timelinegen/{train,dev,test}.jsonl`에 저장한다. 각 레코드의 유효기간, 관측 시각, 정정 대상과 출처를 보존한다. 같은 family의 정정 조건 두 가지는 한 split에 함께 들어간다.
+**로컬 생성 데이터.** TimelineGen은 `data/processed/timelinegen/{train,dev,test}.jsonl`에 저장한다. 각 레코드의 유효기간, 관측 시각, 정정 대상과 출처를 보존한다. 같은 family의 정정 조건 두 가지는 한 split에 함께 들어간다. `experiments/stories/run.sh`는 이야기 유형과 날짜 간격을 family마다 바꾼 데이터를 `data/processed/timelinegen-stories/{train,dev,test,heldout}.jsonl`에 저장한다.

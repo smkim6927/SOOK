@@ -76,3 +76,27 @@ class CheckpointTests(unittest.TestCase):
                                     "--adapter", str(output / "adapter"), "--output", str(root / "leak")]), \
                     self.assertRaisesRegex(ValueError, "held-out split"):
                 main()
+
+
+class TrainingGroupTests(unittest.TestCase):
+    def test_all_probes_add_abstention_and_conditional_targets(self):
+        from benchmarks.timelinegen.stories import make_story
+        from sook.paired_sft import ABSTAIN, training_pairs
+
+        fixed = make_world(3, "train", 911, True)
+        self.assertEqual([len(g) for g in training_pairs([fixed], "e2e4")], [2, 2])
+        groups = training_pairs([fixed])
+        # E4 pair, E2 half of the triplet, then the two conditional probes, abstention and return.
+        self.assertEqual([len(g) for g in groups], [2, 2, 1, 1, 1, 1])
+        self.assertEqual(sum(label == ABSTAIN for g in groups for _, label in g), 1)
+        self.assertEqual(sum("shift." in prompt.splitlines()[-1] for g in groups for prompt, _ in g), 2)
+
+        story = make_story("family-0003", "retro", 911, True, "train")
+        groups = training_pairs([story])
+        # Valid-time pairs (condition, start) stay together; the repeated current query is dropped.
+        self.assertEqual(sorted(len(g) for g in groups), [1, 2, 2, 2, 2])
+        self.assertEqual(sum(len(g) for g in groups), len(story.probes) - 1)
+        start = next(g for g in groups if any(label == ABSTAIN for _, label in g))
+        self.assertEqual(len(start), 2)
+        with self.assertRaises(ValueError):
+            training_pairs([story], "e2")

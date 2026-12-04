@@ -4,11 +4,13 @@
 
 기억은 `subject, relation, value, text, valid_from, valid_until, recorded_at, supersedes, source_id`와 불투명한 `memory_id`를 갖는다. 조건부 예외에는 `condition`이 붙는다. `valid_at`은 질문이 가리키는 날짜이고(TimeConflict는 예외로, gold 구간에서 고른 기준일이다. [데이터 문서](../data/README.md) 참고) `known_at`은 사용 가능한 정보의 마감 날짜이다. 시간 해상도는 일(day)이다. 평가기는 관측 마감까지의 기록을 저장소에 추가한 뒤 같은 저장소로 다음 질의를 처리한다. 게이트에는 질의와 공개된 기록만 전달한다. gold ID, 억제 대상 목록, 실험 그룹은 채점에 사용한다.
 
+TimelineGen에는 두 가지 생성 방식이 있다. 기본(고정 이야기)은 모든 family가 아래 사례를 같은 상대 날짜에 둔다. `--stories`를 주면 family마다 이야기 유형 하나와 날짜 간격, 관계명, 조건명을 새로 뽑고, 같은 관측 마감을 공유하는 질의 묶음의 순서도 섞는다. 유형은 `retro`(아래 사례), `chain`(첫 정정을 다시 철회), `distractors`(같은 주체의 다른 관계·다른 주체의 같은 관계 기록 8개 추가), `postpone`(정정이 효력일을 뒤로 미룸), `unlinked`(같은 효력일을 `supersedes` 링크 없이 다시 공지)이다. 유형은 split마다 고르게 배정하고, `--heldout-stories`로 지정한 유형은 별도 `heldout` split에만 넣는다. 이 방식의 에피소드에는 같은 관측 마감에서 대상 날짜만 바꾼 쌍(`valid_time_pair`)이 두 개 더 있다. 조건부 예외의 마지막 날과 그다음 날, 첫 기록 이전 날(보류)과 첫 기록의 날이다. [실행 결과](../experiments/stories.md)
+
 두 날짜가 필요한 사례는 다음과 같다. 최초 공지는 변경 효력일을 12일로 잡았다. 16일에 도착한 정정이 효력일을 9일 또는 11일로 바꾼다. 10일의 지정 장소를 물으면, 15일까지 알던 정보로는 두 조건에서 모두 원래 장소가 정답이다. 16일까지 알게 된 정보를 쓰면 9일 조건에서만 답이 바뀐다. 정정 이전 기록은 그대로 보존한다.
 
 | 실험 | 조작과 채점 단위 | 현재 실행 위치 |
 |---|---|---|
-| E1 Temporal Conflict | 동일 사건의 before/after에서 근거 ID를 각각 선택한다. pair 점수는 둘 다 맞은 사건 비율이다. | TimeConflict factual, fictional 각각 |
+| E1 Temporal Conflict | 동일 사건의 before/after에서 근거 ID를 각각 선택한다. pair 점수는 둘 다 맞은 사건 비율이다. | TimeConflict factual, fictional 각각. TimelineGen `--stories`의 대상 날짜 쌍도 같은 지표로 센다 |
 | E2 Reversible Suppression | 현재 질의에서 적절한 근거를 선택한 후 과거 질의에서 묵은 근거를 되살렸는지 두 선택을 함께 확인한다. | TimelineGen |
 | E3 Stateful Switching | 같은 마감 시각과 같은 저장소에서 현재 → 과거 → 현재 세 질의를 모두 맞힌 비율이다. 세 번째 질의는 첫 질의의 반복이므로, 질의 사이에 상태를 갖지 않는 방법에서는 E2와 값이 같다. | TimelineGen |
 | E4 Bitemporal Reasoning | 대상 날짜를 고정하고 정보 마감만 바꾼 두 응답을 함께 채점한다. 정정 후 답이 바뀌는 쌍과 유지되는 쌍도 각각 집계한다. | TimelineGen |
@@ -30,12 +32,12 @@
 
 ## Qwen3-1.7B paired SFT
 
-각 TimelineGen train 에피소드에서 두 쌍을 구성한다. 첫 쌍은 동일한 대상 날짜에 정보 마감만 바꾸는 E4의 두 질문이다. 다른 한 쌍은 E2의 두 질문, 곧 E3 전환의 첫 현재 질문과 과거 질문이며 두 질문에서 보이는 기록이 같다. train 36개 에피소드에서 총 72쌍이다. 한 쌍의 두 프롬프트를 한 optimizer step에서 처리하고 정답 글자 한 토큰에 대한 전체 어휘 cross-entropy를 평균한다. 두 입력 사이에 별도의 contrastive loss는 사용하지 않는다.
+각 TimelineGen train 에피소드의 질의를 학습 묶음으로 나누고, 한 묶음의 프롬프트를 한 optimizer step에서 처리한다. 정답 글자 한 토큰에 대한 전체 어휘 cross-entropy를 평균하며, 입력 사이에 별도의 contrastive loss는 사용하지 않는다. 기본값 `--train-probes all`은 에피소드의 모든 질의를 쓴다. 대상 날짜를 고정하고 정보 마감만 바꾸는 E4 쌍, E3 전환의 첫 현재 질문과 과거 질문(E2 쌍), 대상 날짜만 바꾸는 쌍은 한 묶음으로 두고 나머지 질의(보류, 조건부 예외, 복귀)는 하나씩 묶는다. E3의 세 번째 질문은 첫 질문과 입력이 같으므로 뺀다. 고정 이야기 train 36개 에피소드에서는 216묶음(288질의)이다. 첫 실행에 쓴 `--train-probes e2e4`는 E4 쌍과 E2 쌍만 학습한다(72쌍).
 
 프롬프트에는 원 질문과 마감 시각까지 관측된 기록의 키·값·유효기간·게시일·조건·정정 링크가 들어간다. 불투명한 기록 ID를 정렬해 선택지 A–Y에 대응시키고 Z를 보류로 정의한다. 기록과 질의의 gold·억제 목록·세계 이름은 입력에서 제외한다. 원본 Qwen과 LoRA 모델 모두 동일한 프롬프트와 선택지 집합에서 다음 글자의 logit이 가장 큰 기록을 선택한다. 비교군과 같은 평가기가 근거 ID, 답 값 및 쌍 전체 성공을 집계한다.
 
-기본 모델은 `Qwen/Qwen3-1.7B`의 고정 revision이다. Q·V projection에 rank 8 LoRA(α=16)를 적용하고 AdamW, 학습률 0.0002, seed 911, 1 epoch를 사용한다. paired SFT는 현재·과거 전환과 마감 변화 쌍만 학습한다. 평가는 보류·조건부 예외·복귀 질의를 포함한 각 에피소드의 9질의 전부를 사용한다. 독립 family 분할에서도 생성 템플릿을 공유한다. [실행 상태](../experiments/paired-sft.md)
+기본 모델은 `Qwen/Qwen3-1.7B`의 고정 revision이다. Q·V projection에 rank 8 LoRA(α=16)를 적용하고 AdamW, 학습률 0.0002, seed 911, 1 epoch를 사용한다. 평가는 각 에피소드의 모든 질의를 사용한다. 고정 이야기에서는 독립 family 분할도 생성 템플릿을 공유하므로, 일반화는 `--stories` 데이터의 test와 heldout split에서 확인한다. [실행 상태](../experiments/paired-sft.md)
 
 ## 후속 실험
 
-이번 단계는 구조화된 시각·정정 링크가 주어졌을 때의 비교 기준을 마련한다. 자연어에서 효력일을 추출하는 모델, contrastive/switching loss, TransMem 서비스 비교, GRPO는 후속 실험이다. 현재 합성 분할은 family를 격리하되 모든 split에서 같은 생성 템플릿을 사용한다. 자유로운 문장 해석이나 새로운 유형에 대한 일반화 성능은 별도 평가가 필요하다.
+이번 단계는 구조화된 시각·정정 링크가 주어졌을 때의 비교 기준을 마련한다. 자연어에서 효력일을 추출하는 모델, contrastive/switching loss, TransMem 서비스 비교, GRPO는 후속 실험이다. 고정 이야기 분할은 family를 격리하되 모든 split에서 같은 생성 템플릿을 사용한다. `--stories` 분할은 날짜 간격과 이야기 유형을 바꾸지만, 기록은 여전히 구조화된 필드로 주어진다. 자유로운 문장 해석은 별도 평가가 필요하다.

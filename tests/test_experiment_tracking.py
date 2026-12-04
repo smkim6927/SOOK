@@ -78,7 +78,7 @@ class PairedDataTests(unittest.TestCase):
     def test_pair_targets_and_visible_options(self):
         for crosses in (False, True):
             ep = make_world(7, "train", 777, crosses)
-            pairs = training_pairs([ep])
+            pairs = training_pairs([ep], "e2e4")
             self.assertEqual([len(pair) for pair in pairs], [2, 2])
             for pair, probes in zip(pairs, (ep.probes[:2], ep.probes[2:4]), strict=True):
                 for (prompt, label), probe in zip(pair, probes, strict=True):
