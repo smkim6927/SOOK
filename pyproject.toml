@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sook-memory"
+version = "0.1.0"
+description = "Reversible temporal memory selection and evaluation"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+data = ["pyarrow==22.0.0", "ijson==3.4.0.post0", "rank-bm25==0.2.2"]
+
+[project.scripts]
+sook = "sook.pipeline:main"
+
+[tool.setuptools]
+packages = ["sook", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.timelinegen", "evaluation"]
+package-dir = {sook = "src/sook"}

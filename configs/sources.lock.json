@@ -1,0 +1,179 @@
+{
+  "repos": {
+    "atoke": {
+      "url": "https://github.com/Arvid-pku/ATOKE.git",
+      "revision": "a1b42e34e4130507220307ced3d681fb8719831f",
+      "role": "data"
+    },
+    "gnm": {
+      "url": "https://github.com/maxbennett/Generalized-Neural-Memory.git",
+      "revision": "cfdff746af75b716e86892488ac994c13f89973a",
+      "role": "reference"
+    },
+    "longmemeval": {
+      "url": "https://github.com/xiaowu0162/LongMemEval.git",
+      "revision": "9e0b455f4ef0e2ab8f2e582289761153549043fc",
+      "role": "evaluation"
+    },
+    "memconflict": {
+      "url": "https://github.com/TaoZhen1110/MemConflict.git",
+      "revision": "ec51d5d36e87f7665d1337f3a88cbde95fc2a964",
+      "role": "data"
+    },
+    "memo": {
+      "url": "https://github.com/humancentricart/MeMo.git",
+      "revision": "a428adbde4d5c1ee157cb97970c9c05303009f5e",
+      "role": "reference"
+    },
+    "memory_r1": {
+      "url": "https://github.com/yansikuan/memory-r1.git",
+      "revision": "f5ca10a45a08320b60575010c622fed6d3b3c686",
+      "role": "reference"
+    },
+    "memoryagentbench": {
+      "url": "https://github.com/HUST-AI-HYZ/MemoryAgentBench.git",
+      "revision": "538026089d1a8a8eff05121d0db89b388f360eba",
+      "role": "evaluation"
+    },
+    "minteval": {
+      "url": "https://github.com/amy-hyunji/MINTEval.git",
+      "revision": "3dd82be34f4b82d90829bd5572b1e3950cb2f731",
+      "role": "evaluation"
+    },
+    "prism_edit": {
+      "url": "https://github.com/CheerCHuang/PRISM-Edit.git",
+      "revision": "23d1a021cfe50e26411b3beb43289bedf5728519",
+      "role": "data"
+    },
+    "transmem": {
+      "url": "https://github.com/Aries-chen/TransMem.git",
+      "revision": "1d7cab87015c3f47120c4d3d76d3544a8e6470b5",
+      "role": "baseline"
+    }
+  },
+  "datasets": {
+    "timeconflict": {
+      "repo": "prism_edit",
+      "files": [
+        {
+          "source": "PRISM_Edit/data/TimeConflict_Factual_1k.jsonl",
+          "name": "TimeConflict_Factual_1k.jsonl",
+          "bytes": 1781709,
+          "sha256": "83ed1a968f9bafab8fe6a5f5144afee62a48baba155753123f2b35b3d0788347"
+        },
+        {
+          "source": "PRISM_Edit/data/TimeConflict_Fictional_1k.jsonl",
+          "name": "TimeConflict_Fictional_1k.jsonl",
+          "bytes": 1782251,
+          "sha256": "079cffe15b6500ed607b9cf117c608f52a0c390c2cb203140ec907fa0ecc56b7"
+        }
+      ]
+    },
+    "memconflict": {
+      "repo": "memconflict",
+      "files": [
+        {
+          "source": "Data/Step4_4.jsonl",
+          "name": "Step4_4.jsonl",
+          "bytes": 39671712,
+          "sha256": "8ef9ec8589eccb86f63ab3a819a9180217405351a8d5846866721ea74babe092"
+        }
+      ]
+    },
+    "atoke": {
+      "repo": "atoke",
+      "files": [
+        {
+          "source": "datasets/AToKe-EE.json",
+          "name": "AToKe-EE.json",
+          "bytes": 15606230,
+          "sha256": "6e8e93714b5c1eb45261e4213c7d061497597b552a948c7c61ae81b5205a0fd5"
+        },
+        {
+          "source": "datasets/AToKe-ME.json",
+          "name": "AToKe-ME.json",
+          "bytes": 49691479,
+          "sha256": "2b4e92dbb0861cd41711e2e3a94cfaa9dfc314679e1d153dd888abdbcb2d64b9"
+        },
+        {
+          "source": "datasets/AToKe-SE.json",
+          "name": "AToKe-SE.json",
+          "bytes": 24936688,
+          "sha256": "cbd49ccd3eb82f80a1f20cd12ae24230b7bffd247397e5799ff129f8cf248b89"
+        }
+      ]
+    },
+    "minteval": {
+      "hf": "dinobby/MINTEval",
+      "revision": "9b9c5befc5126a4ca0fd88cc03c03260142a0883",
+      "files": [
+        {
+          "source": "data/github_commits-00000-of-00001.parquet",
+          "name": "github_commits-00000-of-00001.parquet",
+          "bytes": 21004299,
+          "sha256": "bce50e7479115a5dec1e2d9097b1c15a5da806581daf5fd1a9d492b705f154f6"
+        },
+        {
+          "source": "data/multi_turn_dialogue-00000-of-00001.parquet",
+          "name": "multi_turn_dialogue-00000-of-00001.parquet",
+          "bytes": 84593503,
+          "sha256": "ad3aedd39bd51eecf7111f330a24588eaf802f3d7f2d287742d9bfe2fe6ef566"
+        },
+        {
+          "source": "data/state_tracking-00000-of-00001.parquet",
+          "name": "state_tracking-00000-of-00001.parquet",
+          "bytes": 66480,
+          "sha256": "88eba875ad17508dcbee50f9594b3777b436197c299d044f64c5047297f70077"
+        },
+        {
+          "source": "data/wiki_revisions-00000-of-00001.parquet",
+          "name": "wiki_revisions-00000-of-00001.parquet",
+          "bytes": 33938468,
+          "sha256": "21d49adc5c30d5685d8806e294be4acd549382a7ceeac9fc75c10396f0f5e54a"
+        }
+      ]
+    },
+    "longmemeval": {
+      "hf": "xiaowu0162/longmemeval-cleaned",
+      "revision": "98d7416c24c778c2fee6e6f3006e7a073259d48f",
+      "files": [
+        {
+          "source": "longmemeval_s_cleaned.json",
+          "name": "longmemeval_s_cleaned.json",
+          "bytes": 277383467,
+          "sha256": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442"
+        }
+      ]
+    },
+    "memoryagentbench": {
+      "hf": "ai-hyz/MemoryAgentBench",
+      "revision": "7ea066982b140a19337e17e60d45d4076e042faf",
+      "files": [
+        {
+          "source": "data/Accurate_Retrieval-00000-of-00001.parquet",
+          "name": "Accurate_Retrieval-00000-of-00001.parquet",
+          "bytes": 20024386,
+          "sha256": "56c3cd80fb6731a3e53cd1a6be3148f54df60ff2d290ee50e28f8acebf9655c1"
+        },
+        {
+          "source": "data/Conflict_Resolution-00000-of-00001.parquet",
+          "name": "Conflict_Resolution-00000-of-00001.parquet",
+          "bytes": 1491588,
+          "sha256": "24d5c3f09ce0ce15625cb9f8a98f44f0d864ca6c94d7b4ad04eb697ca3a5ff45"
+        },
+        {
+          "source": "data/Long_Range_Understanding-00000-of-00001.parquet",
+          "name": "Long_Range_Understanding-00000-of-00001.parquet",
+          "bytes": 49342452,
+          "sha256": "5ab175461954db67770d4a4cb69e569b513ebb96aceb9ee79b57f67488bcd539"
+        },
+        {
+          "source": "data/Test_Time_Learning-00000-of-00001.parquet",
+          "name": "Test_Time_Learning-00000-of-00001.parquet",
+          "bytes": 3947476,
+          "sha256": "5338753be48f925d03318eed66117286e3489025fabe050a547bd086cd7d79c0"
+        }
+      ]
+    }
+  }
+}
