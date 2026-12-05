@@ -9,7 +9,15 @@ from sook.memory import LatestOnlyBank, MemoryBank
 from sook.tracking import advance, log_scores, progress, reporting_interval
 
 
+# Methods that read the structured fields. Notice data hides them from selectors; only the
+# Temporal Resolver may read them there, as the structure oracle.
+FIELD_READERS = (set(BASELINES) - {"temporal_resolver"}) | {"sook_gate"}
+
+
 def run_episode(episode, method, gate=None):
+    if episode.source.endswith("-nl") and method in FIELD_READERS:
+        raise ValueError(f"{method} reads structured fields, which notice data hides; "
+                         f"use a notice reader ({', '.join(NL_BASELINES)}) or a text-mode selector")
     bank = LatestOnlyBank() if method == "hard_forgetting" else MemoryBank()
     pending = iter(sorted(episode.records, key=lambda r: r.recorded_at))
     upcoming = next(pending, None)
@@ -25,6 +33,10 @@ def run_episode(episode, method, gate=None):
             if gate is None:
                 raise ValueError(f"{method} needs a selector")
             selected = gate.select(records, query)
+        elif method == "llm_reader":
+            if gate is None:
+                raise ValueError("llm_reader needs a reader")
+            selected = gate.select([blind(r) for r in records], query)
         elif method in NL_BASELINES:
             selected = NL_BASELINES[method]([blind(r) for r in records], query)
         else:

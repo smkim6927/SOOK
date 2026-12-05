@@ -13,6 +13,12 @@ from sook.tracking import advance, progress, tracking
 MODEL = "Qwen/Qwen3-1.7B"
 REVISION = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
 ABSTAIN = "Z"
+# Notice prompts state the Temporal Resolver's rule, which the field table otherwise implies.
+POLICY = ("Rules: relative days count from a notice's posting day. A notice applies from its effective day "
+          "through its last day, if it gives one. A notice for one shift applies only to questions about that "
+          "shift and then wins over general notices. A correction replaces the notice it refers to. Among the "
+          "notices that apply on the asked day, the latest effective day wins, then the latest posted; "
+          "if notices tie with different values, answer Z.")
 
 
 def choice_prompt(records, query, text_only=False):
@@ -27,7 +33,7 @@ def choice_prompt(records, query, text_only=False):
         raise ValueError("the letter selector supports up to 25 visible records")
     letters = {r.memory_id: letter for r, letter in zip(visible, ascii_uppercase)}
     if text_only:
-        lines = ["Choose the notice that applies. Return its letter or Z if none applies.",
+        lines = ["Choose the notice that applies. Return its letter or Z if none applies.", POLICY,
                  "ID | posted | notice"]
         lines += [f"{letters[r.memory_id]} | {r.recorded_at} | {r.text}" for r in visible]
     else:

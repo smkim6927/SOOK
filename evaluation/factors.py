@@ -5,8 +5,12 @@ already gives the gold, so neither correction links, condition specificity nor e
 order is needed. Otherwise the label is the first component whose removal from the full rule
 changes the answer: `link` (drop `supersedes`), `condition` (ignore condition specificity),
 `effective_date` (order by record time instead of effective day); `combined` if only removing
-several at once does. Methods are scored per label so that a high total cannot hide that the
-rare deciding cases are missed.
+several at once does. `abstain` marks queries whose gold is "no record applies". Methods are
+scored per label so that a high total cannot hide that the rare deciding cases are missed.
+
+The labels describe the structured rule, not a reader: on notice data, a reader that misses a
+correction link can fail a `valid_time` query (the shortcut works on true fields, not on the
+reader's), so reader errors are attributed by the fields it misread, not by these labels.
 """
 from baselines.selectors import resolve
 
@@ -19,6 +23,8 @@ def deciding_factor(records, query, gold):
     """`records` must be everything observed by `query.known_at`, not one method's store."""
     if resolve(records, query, corrections=True) != gold:
         return "unresolved"
+    if gold is None:
+        return "abstain"
     if resolve(records, query, corrections=False, specificity=False, effective=False) == gold:
         return "valid_time"
     for name, ablation in ABLATIONS:
