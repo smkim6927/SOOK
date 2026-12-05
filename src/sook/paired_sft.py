@@ -15,19 +15,28 @@ REVISION = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
 ABSTAIN = "Z"
 
 
-def choice_prompt(records, query):
-    """Map opaque record IDs to letters using only the observation available at query time."""
+def choice_prompt(records, query, text_only=False):
+    """Map opaque record IDs to letters using only the observation available at query time.
+
+    `text_only` (notice data, `-nl` sources) shows each record as its posting day and notice
+    text; the structured fields are hidden there and must be read from the text.
+    """
     visible = sorted((r for r in records if r.recorded_at <= query.known_at),
                      key=lambda r: r.memory_id)
     if len(visible) >= len(ascii_uppercase):
         raise ValueError("the letter selector supports up to 25 visible records")
     letters = {r.memory_id: letter for r, letter in zip(visible, ascii_uppercase)}
-    lines = ["Choose the evidence that applies. Return its letter or Z if none applies.",
-             "ID | subject | relation | value | valid from | until (exclusive) | recorded | shift | replaces"]
-    for r in visible:
-        lines.append(" | ".join(map(str, (letters[r.memory_id], r.subject, r.relation, r.value,
-                                          r.valid_from, r.valid_until or "-", r.recorded_at,
-                                          r.condition or "-", letters.get(r.supersedes, "-")))))
+    if text_only:
+        lines = ["Choose the notice that applies. Return its letter or Z if none applies.",
+                 "ID | posted | notice"]
+        lines += [f"{letters[r.memory_id]} | {r.recorded_at} | {r.text}" for r in visible]
+    else:
+        lines = ["Choose the evidence that applies. Return its letter or Z if none applies.",
+                 "ID | subject | relation | value | valid from | until (exclusive) | recorded | shift | replaces"]
+        for r in visible:
+            lines.append(" | ".join(map(str, (letters[r.memory_id], r.subject, r.relation, r.value,
+                                              r.valid_from, r.valid_until or "-", r.recorded_at,
+                                              r.condition or "-", letters.get(r.supersedes, "-")))))
     lines.append(query.text)
     return "\n".join(lines), {**{letter: key for key, letter in letters.items()}, ABSTAIN: None}
 
@@ -44,8 +53,8 @@ def training_pairs(episodes, probes="all"):
         raise ValueError(f"unknown probe set {probes}")
     pairs = []
     for ep in episodes:
-        if (ep.source, ep.split) != ("timelinegen", "train"):
-            raise ValueError("paired SFT takes only the TimelineGen training split")
+        if ep.source not in ("timelinegen", "timelinegen-nl") or ep.split != "train":
+            raise ValueError("paired SFT takes only a TimelineGen training split")
         groups = {}
         for i, p in enumerate(ep.probes):
             if p.bitemporal_pair is not None:
@@ -66,7 +75,7 @@ def training_pairs(episodes, probes="all"):
                 raise ValueError("expected a complete pair")
             pair = []
             for p in members:
-                prompt, choices = choice_prompt(ep.records, p.query)
+                prompt, choices = choice_prompt(ep.records, p.query, ep.source.endswith("-nl"))
                 label = next(letter for letter, key in choices.items() if key == p.gold_id)
                 pair.append((prompt, label))
             pairs.append(pair)
@@ -82,6 +91,7 @@ class LetterSelector:
         self.tokenizer.padding_side = "left"
         self.tokens = {}
         self.input_tokens = 0
+        self.text_only = False  # set for notice (-nl) data; see choice_prompt
         for letter in ascii_uppercase:
             ids = tokenizer.encode(letter, add_special_tokens=False)
             if len(ids) != 1:
@@ -104,7 +114,7 @@ class LetterSelector:
     def select(self, records, query):
         import torch
 
-        prompt, choices = choice_prompt(records, query)
+        prompt, choices = choice_prompt(records, query, self.text_only)
         letters = list(choices)
         with torch.inference_mode():
             logits = self.logits([prompt])[0, [self.tokens[key] for key in letters]]
@@ -193,6 +203,9 @@ def run_experiment(args):
     model = AutoModelForCausalLM.from_pretrained(model_id, revision=revision, dtype=dtype,
                                                  device_map={"": device})
     selector = LetterSelector(model, tokenizer)
+    selector.text_only = evaluation[0].source.endswith("-nl")
+    if any(ep.source.endswith("-nl") != selector.text_only for ep in training):
+        raise ValueError("train and evaluate on the same input form (structured fields or notice text)")
     config["parameters"] = model.num_parameters()
     with manifest.open("x", encoding="utf-8") as out:
         out.write(json.dumps(config, indent=2) + "\n")

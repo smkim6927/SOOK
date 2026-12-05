@@ -28,7 +28,7 @@ TimelineGen에는 두 가지 생성 방식이 있다. 기본(고정 이야기)�
 | Temporal Resolver | 같은 순위를 사용하면서 관측 마감까지 명시적으로 철회된 이전 버전을 후보에서 제외한다. |
 | Oracle | gold ID를 그대로 반환해 지표와 데이터 계약을 검증한다. |
 
-`answer_accuracy`는 답 값 또는 올바른 보류를, `evidence_accuracy`는 선택한 근거 ID 또는 올바른 보류를 센다. `suppression_leakage`는 공개된 경쟁 기록이 있는 질의 중 명시된 억제 대상 ID를 반환한 비율이다. 같은 값을 담은 잘못된 버전도 근거 오류에 해당한다. 적용할 쌍이 없는 지표는 분모 0과 `rate: null`로 표시한다. `mean_stored_records`는 질의 시점의 평균 보유 레코드 수이다. Qwen3 평가는 padding을 제외하고 모델에 입력된 토큰 수를 기록한다. 선택 시 마지막 위치에서 후보별 logit을 한 번 읽는다.
+`answer_accuracy`는 답 값 또는 올바른 보류를, `evidence_accuracy`는 선택한 근거 ID 또는 올바른 보류를 센다. `suppression_leakage`는 공개된 경쟁 기록이 있는 질의 중 명시된 억제 대상 ID를 반환한 비율이다. 같은 값을 담은 잘못된 버전도 근거 오류에 해당한다. 적용할 쌍이 없는 지표는 분모 0과 `rate: null`로 표시한다. `factor:<라벨>`은 질의마다 정답을 정하는 규칙 요소별 정확도이다. 라벨은 관측 마감까지의 모든 기록으로 정한다. 유효기간 필터와 가장 늦은 기록 시각만으로 gold가 나오면 `valid_time`이다. 그렇지 않으면 Resolver에서 정정 링크(`link`), 조건 우선(`condition`), 효력일 순서(`effective_date`)를 하나씩 뺐을 때 답이 바뀌는 첫 요소를 라벨로 삼는다. 하나만 빼서는 바뀌지 않으면 `combined`이다(`evaluation/factors.py`). 방법 비교는 family 단위로 한다(`evaluation/compare.py`). `mean_stored_records`는 질의 시점의 평균 보유 레코드 수이다. Qwen3 평가는 padding을 제외하고 모델에 입력된 토큰 수를 기록한다. 선택 시 마지막 위치에서 후보별 logit을 한 번 읽는다.
 
 ## Qwen3-1.7B paired SFT
 
@@ -37,6 +37,10 @@ TimelineGen에는 두 가지 생성 방식이 있다. 기본(고정 이야기)�
 프롬프트에는 원 질문과 마감 시각까지 관측된 기록의 키·값·유효기간·게시일·조건·정정 링크가 들어간다. 불투명한 기록 ID를 정렬해 선택지 A–Y에 대응시키고 Z를 보류로 정의한다. 기록과 질의의 gold·억제 목록·세계 이름은 입력에서 제외한다. 원본 Qwen과 LoRA 모델 모두 동일한 프롬프트와 선택지 집합에서 다음 글자의 logit이 가장 큰 기록을 선택한다. 비교군과 같은 평가기가 근거 ID, 답 값 및 쌍 전체 성공을 집계한다.
 
 기본 모델은 `Qwen/Qwen3-1.7B`의 고정 revision이다. Q·V projection에 rank 8 LoRA(α=16)를 적용하고 AdamW, 학습률 0.0002, seed 911, 1 epoch를 사용한다. 평가는 각 에피소드의 모든 질의를 사용한다. 고정 이야기에서는 독립 family 분할도 생성 템플릿을 공유하므로, 일반화는 `--stories` 데이터의 test와 heldout split에서 확인한다. [실행 상태](../experiments/paired-sft.md)
+
+## 공지 문장 (TimelineGen-NL)
+
+`benchmarks/timelinegen/narrate.py`는 기록을 공지 문장으로 바꾸고 구조화 필드를 숨긴다. 선택기는 기록 ID, 게시일, 문장만 받는다. 문장에는 값, 게시일 기준 효력일, 마지막 날, 조건, 정정 대상(게시일과 값)이 모두 들어가며, 두 문형집(`seen`, `unseen`)은 서로 겹치지 않는다. `-nl` 데이터에서 `pipeline evaluate`는 공지 판독 기준선과 구조 오라클(숨긴 필드를 읽는 Resolver)을 기본으로 돌린다. `paired_sft`는 같은 데이터에서 기록 표 대신 게시일과 문장만 보여 주며, 학습과 평가는 같은 입력 형식이어야 한다. [실행 결과](../experiments/nl.md)
 
 ## 후속 실험
 
