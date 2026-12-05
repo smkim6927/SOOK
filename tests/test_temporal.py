@@ -301,6 +301,24 @@ class NoticeTests(unittest.TestCase):
                             if k not in ("memory_id", "text", "recorded_at", "source_id")))
 
 
+class CompareTests(unittest.TestCase):
+    def test_family_sign_flip_and_matching(self):
+        from evaluation.compare import compare, sign_flip_p
+        self.assertAlmostEqual(sign_flip_p([0.1] * 6), 2 / 64)
+        self.assertEqual(sign_flip_p([0.1, -0.1]), 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "predictions.jsonl"
+            rows = [{"method": m, "family": f"f{i}", "factor": "link" if q else "valid_time",
+                     "evidence_correct": m == "a" or q == 0} for m in ("a", "b") for i in range(6) for q in (0, 1)]
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            result = compare((path, "a"), (path, "b"))
+            self.assertEqual((result["delta"], result["a_better"], result["sign_flip_p"]), (0.5, 6, 2 / 64))
+            self.assertEqual(compare((path, "a"), (path, "b"), "valid_time")["delta"], 0)
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows if not (r["method"] == "b" and r["family"] == "f0")))
+            with self.assertRaises(ValueError):
+                compare((path, "a"), (path, "b"))
+
+
 class DataSetupTests(unittest.TestCase):
     def test_download_retries_a_transfer_cut_off_mid_body(self):
         spec = importlib.util.spec_from_file_location(
