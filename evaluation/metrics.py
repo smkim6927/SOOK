@@ -28,6 +28,8 @@ def summarize(rows):
     def joint(group):
         return all(row["evidence_correct"] for row in group)
 
+    by_factor = {f"factor:{name}": accuracy(r for r in rows if r["factor"] == name)
+                 for name in sorted({r["factor"] for r in rows})}
     return {
         "evidence_accuracy": accuracy(rows),
         "answer_accuracy": rate(r["answer_correct"] for r in rows),
@@ -43,6 +45,7 @@ def summarize(rows):
         "bitemporal_changed": rate(joint(g) for g in pairs if g[0]["gold"] != g[1]["gold"]),
         "bitemporal_unchanged": rate(joint(g) for g in pairs if g[0]["gold"] == g[1]["gold"]),
         "mean_stored_records": mean(r["bank_size"] for r in rows),
+        **by_factor,
     }
 
 

@@ -20,6 +20,7 @@ from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
 from benchmarks.schema import Episode, MemoryRecord, Query
 from benchmarks.timelinegen.generator import generate, make_world
 from benchmarks.timelinegen.validator import validate_episode, validate_split
+from evaluation.factors import deciding_factor
 from evaluation.metrics import summarize
 from evaluation.runner import run_episode
 from sook.memory import MemoryBank
@@ -148,6 +149,23 @@ class TimelineTests(unittest.TestCase):
             self.assertEqual(gate.select(records, query), second)
         same_day = [record("m0", "Old", 0, 0), record("m1", "A", 10, 5), record("m2", "B", 10, 5)]
         self.assertIsNone(gate.select(same_day, query))
+
+    def test_deciding_factor_marks_where_recency_is_not_enough(self):
+        start = date(2021, 1, 1)
+        old = MemoryRecord("m0", "S", "desk", "Old", "", start, None, start, None, "m0")
+        notice = MemoryRecord("m1", "S", "desk", "New", "", start + timedelta(12), None,
+                              start + timedelta(8), None, "m1")
+        # A correction recorded on day 10 postpones the change to day 15.
+        later = replace(notice, memory_id="m2", valid_from=start + timedelta(15),
+                        recorded_at=start + timedelta(10), supersedes="m1", source_id="m2")
+
+        def ask(valid, known):
+            return Query("q", "", "S", "desk", start + timedelta(valid), start + timedelta(known))
+        # Before the correction arrives, the latest valid record is simply right.
+        self.assertEqual(deciding_factor([old, notice], ask(13, 9), "m1"), "valid_time")
+        # After it, the newest valid record (the notice) is revoked: only the link gives "Old".
+        self.assertEqual(deciding_factor([old, notice, later], ask(13, 11), "m0"), "link")
+        self.assertEqual(deciding_factor([old, notice, later], ask(13, 11), "m1"), "unresolved")
 
 
 class AdapterTests(unittest.TestCase):

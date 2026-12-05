@@ -2,6 +2,7 @@
 import json
 
 from baselines.selectors import BASELINES
+from evaluation.factors import deciding_factor
 from evaluation.metrics import EpisodeMetrics
 from sook.memory import LatestOnlyBank, MemoryBank
 from sook.tracking import advance, log_scores, progress, reporting_interval
@@ -41,6 +42,8 @@ def run_episode(episode, method, gate=None):
             "has_competitor": bool(probe.suppressed_ids), "leaked": selected in probe.suppressed_ids,
             "switch": probe.switch_group, "pair": probe.bitemporal_pair, "valid_pair": probe.valid_time_pair,
             "reactivation": probe.reactivation, "bank_size": len(records),
+            "factor": deciding_factor([r for r in episode.records if r.recorded_at <= query.known_at],
+                                      query, probe.gold_id),
         }
         if method in ("qwen_base", "paired_sft"):
             row["input_tokens"] = gate.input_tokens
