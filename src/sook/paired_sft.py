@@ -101,14 +101,22 @@ class LetterSelector:
         return self.model(**batch, position_ids=positions,
                           use_cache=False, logits_to_keep=1).logits[:, -1].float()
 
-    def select(self, records, query):
+    def choose_batch(self, items):
+        """Score each public prompt against its own letter-to-record mapping."""
         import torch
 
-        prompt, choices = choice_prompt(records, query)
-        letters = list(choices)
+        prompts, mappings = zip(*items, strict=True)
         with torch.inference_mode():
-            logits = self.logits([prompt])[0, [self.tokens[key] for key in letters]]
-        return choices[letters[logits.argmax().item()]]
+            logits = self.logits(prompts)
+            predictions = []
+            for row, choices in zip(logits, mappings, strict=True):
+                letters = list(choices)
+                best = row[[self.tokens[letter] for letter in letters]].argmax().item()
+                predictions.append(choices[letters[best]])
+        return predictions
+
+    def select(self, records, query):
+        return self.choose_batch([choice_prompt(records, query)])[0]
 
 
 def fit_pairs(selector, pairs, args, run):
@@ -123,7 +131,7 @@ def fit_pairs(selector, pairs, args, run):
     if args.max_steps is not None:
         total = min(total, args.max_steps)
     selector.model.train()
-    step = seen = 0
+    step = seen = paired = 0
     with (args.output / "training.jsonl").open("w", encoding="utf-8") as history, \
             progress(total, "Paired SFT", "step") as bar:
         for epoch in range(1, args.epochs + 1):
@@ -140,7 +148,9 @@ def fit_pairs(selector, pairs, args, run):
                 optimizer.step()
                 step += 1
                 seen += len(labels)
-                values = {"step": step, "epoch": epoch, "loss": loss.item(), "pairs_seen": step,
+                paired += int(len(labels) == 2)
+                values = {"step": step, "epoch": epoch, "loss": loss.item(), "groups_seen": step,
+                          "pairs_seen": paired,
                           "examples_seen": seen, "learning_rate": args.learning_rate,
                           "prompt_tokens": selector.input_tokens, "target_tokens": len(labels)}
                 history.write(json.dumps(values) + "\n")
@@ -182,7 +192,9 @@ def run_experiment(args):
     revision = args.revision or (saved.revision if saved else None) or (REVISION if model_id == MODEL else None)
     args.output.mkdir(parents=True, exist_ok=True)
     config = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
-    config.update(device=device, dtype=str(dtype), revision=revision, available_pairs=len(pairs),
+    config.update(device=device, dtype=str(dtype), revision=revision, available_groups=len(pairs),
+                  available_pairs=sum(len(group) == 2 for group in pairs),
+                  available_examples=sum(len(group) for group in pairs),
                   train_episodes=len(training), eval_episodes=len(evaluation),
                   eval_family_ids=sorted({ep.family_id for ep in evaluation}), split=evaluation[0].split)
     config["model"] = model_id
