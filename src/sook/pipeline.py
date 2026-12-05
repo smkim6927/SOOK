@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
+from baselines.nl import NL_BASELINES
 from baselines.selectors import BASELINES
 from benchmarks.schema import read_episodes, write_episodes
 from benchmarks.timelinegen.generator import generate
@@ -14,6 +15,12 @@ from sook.tracking import advance, progress, tracking
 from sook.training import train
 
 METHODS = [*BASELINES, "sook_gate", "oracle"]
+# On notice text the structured resolver reads hidden fields: it is the structure oracle.
+NL_METHODS = [*NL_BASELINES, "temporal_resolver", "oracle"]
+
+
+class MissingModel(Exception):
+    pass
 
 
 def evaluate(args):
@@ -21,8 +28,11 @@ def evaluate(args):
     validate_split(episodes)
     if not episodes or len({(e.source, e.split) for e in episodes}) != 1:
         raise ValueError("evaluation expects a single nonempty source and split per run")
-    gate = TemporalGate.load(args.model) if "sook_gate" in args.methods else None
     source, split = episodes[0].source, episodes[0].split
+    args.methods = args.methods or (NL_METHODS if source.endswith("-nl") else METHODS)
+    if "sook_gate" in args.methods and args.model is None:
+        raise MissingModel
+    gate = TemporalGate.load(args.model) if "sook_gate" in args.methods else None
     config = {"source": source, "split": split, "methods": args.methods,
               "data": str(args.data), "model": str(args.model) if args.model else None}
     with tracking(f"{source}-{split}", args.output, config) as run:
@@ -49,7 +59,8 @@ def main():
     score = sub.add_parser("evaluate")
     score.add_argument("--data", type=Path, required=True)
     score.add_argument("--model", type=Path, help="required if sook_gate is selected")
-    score.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    score.add_argument("--methods", nargs="+", choices=[*METHODS, *NL_BASELINES],
+                       help="default: the structured methods, or the notice readers for -nl data")
     score.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "generate":
@@ -76,9 +87,10 @@ def main():
             model.save(args.output)
         print(f"Saved structured CPU gate to {args.output}")
     else:
-        if "sook_gate" in args.methods and args.model is None:
+        try:
+            evaluate(args)
+        except MissingModel:
             parser.error("sook_gate requires --model")
-        evaluate(args)
 
 
 if __name__ == "__main__":

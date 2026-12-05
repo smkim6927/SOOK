@@ -1,6 +1,7 @@
 """Run selectors on the same public observations. Only the oracle receives gold."""
 import json
 
+from baselines.nl import NL_BASELINES, blind
 from baselines.selectors import BASELINES
 from evaluation.factors import deciding_factor
 from evaluation.metrics import EpisodeMetrics
@@ -24,6 +25,8 @@ def run_episode(episode, method, gate=None):
             if gate is None:
                 raise ValueError(f"{method} needs a selector")
             selected = gate.select(records, query)
+        elif method in NL_BASELINES:
+            selected = NL_BASELINES[method]([blind(r) for r in records], query)
         else:
             selected = BASELINES[method](records, query)
         # The trace may contain evaluation labels; it is never input to another turn.

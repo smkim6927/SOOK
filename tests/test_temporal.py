@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from baselines.nl import blind
 from baselines.selectors import temporal_resolver
 from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
@@ -19,6 +20,8 @@ from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, in
 from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
 from benchmarks.schema import Episode, MemoryRecord, Query
 from benchmarks.timelinegen.generator import generate, make_world
+from benchmarks.timelinegen.narrate import narrate, parse
+from benchmarks.timelinegen.stories import STORIES, make_story
 from benchmarks.timelinegen.validator import validate_episode, validate_split
 from evaluation.factors import deciding_factor
 from evaluation.metrics import summarize
@@ -262,6 +265,40 @@ class AdapterTests(unittest.TestCase):
         recall = {key: value["hits"] for key, value in summary["metrics"].items()}
         # Gold is sessions 1 and 2; session 3's evidence sits in an assistant turn, as upstream scores it.
         self.assertEqual((recall["recall_any@1"], recall["recall_all@1"], recall["recall_all@5"]), (1, 0, 1))
+
+
+class NoticeTests(unittest.TestCase):
+    """Notices must state every field (exact round trip) while the seen-only reader misses new wording."""
+
+    def test_notices_round_trip_and_wording_books_do_not_overlap(self):
+        for story in STORIES:
+            for crosses in (True, False):
+                episode = make_story("family-0007", story, 7, crosses, "test")
+                by_id = {r.memory_id: r for r in episode.records}
+                for book in ("seen", "unseen"):
+                    for r in narrate(episode, book, 7).records:
+                        fields = parse(r.text, r.recorded_at)
+                        target = by_id.get(r.supersedes)
+                        self.assertEqual(
+                            (fields["value"], fields["valid_from"], fields["last_day"], fields["condition"],
+                             fields["ref_day"], fields["ref_value"]),
+                            (r.value, r.valid_from, r.valid_until - timedelta(1) if r.valid_until else None,
+                             r.condition, target and target.recorded_at, target and target.value), r.text)
+                        self.assertEqual(parse(r.text, r.recorded_at, ("seen",)) is not None, book == "seen")
+
+    def test_notice_readers_never_see_fields_and_rule_needs_its_wording(self):
+        episode = make_story("family-0007", "postpone", 7, True, "test")
+        for book, rule_hits in (("seen", 12), ("unseen", None)):
+            nl = narrate(episode, book, 7)
+            rows = list(run_episode(nl, "nl_rule_seen"))
+            full = list(run_episode(nl, "nl_rule_full"))
+            self.assertTrue(all(r["evidence_correct"] for r in full))
+            if rule_hits is not None:
+                self.assertEqual(sum(r["evidence_correct"] for r in rows), rule_hits)
+            else:
+                self.assertLess(sum(r["evidence_correct"] for r in rows), len(rows))
+        self.assertTrue(all(v is None for k, v in vars(blind(episode.records[0])).items()
+                            if k not in ("memory_id", "text", "recorded_at", "source_id")))
 
 
 class DataSetupTests(unittest.TestCase):
