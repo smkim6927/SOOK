@@ -76,6 +76,23 @@ class CheckpointTests(unittest.TestCase):
                                     "--adapter", str(output / "adapter"), "--output", str(root / "leak")]), \
                     self.assertRaisesRegex(ValueError, "held-out split"):
                 main()
+            # Notice text: train on seen wording, score unseen wording; forms cannot be mixed.
+            from benchmarks.timelinegen.narrate import narrate
+            from benchmarks.timelinegen.stories import make_story
+            nl_train, nl_test = root / "nl-train.jsonl", root / "nl-test.jsonl"
+            write_episodes(nl_train, [narrate(make_story("family-0001", "retro", 911, True, "train"), "seen", 911)])
+            write_episodes(nl_test, [narrate(make_story("family-0002", "postpone", 911, True, "test"), "unseen", 911)])
+            with patch("sys.argv", ["sook-paired", "train", "--data", str(nl_test), "--device", "cpu",
+                                    "--model", str(model_dir), "--train", str(nl_train), "--max-steps", "1",
+                                    "--output", str(root / "nl")]):
+                main()
+            nl = json.loads((root / "nl/adapted/metrics.json").read_text())
+            self.assertEqual(nl["source"], "timelinegen-nl")
+            with patch("sys.argv", ["sook-paired", "train", "--data", str(nl_test), "--device", "cpu",
+                                    "--model", str(model_dir), "--train", str(train_file), "--max-steps", "1",
+                                    "--output", str(root / "mixed")]), \
+                    self.assertRaisesRegex(ValueError, "same input form"):
+                main()
 
 
 class TrainingGroupTests(unittest.TestCase):
@@ -100,3 +117,15 @@ class TrainingGroupTests(unittest.TestCase):
         self.assertEqual(len(start), 2)
         with self.assertRaises(ValueError):
             training_pairs([story], "e2")
+
+    def test_notice_prompts_hide_structured_fields(self):
+        from benchmarks.timelinegen.narrate import narrate
+        from benchmarks.timelinegen.stories import make_story
+        from sook.paired_sft import training_pairs
+
+        story = narrate(make_story("family-0003", "chain", 911, True, "train"), "seen", 911)
+        prompt = training_pairs([story])[0][0][0]
+        self.assertIn("ID | posted | notice", prompt)
+        self.assertNotIn("valid from", prompt)
+        visible = [r for r in story.records if r.recorded_at <= story.probes[0].query.known_at]
+        self.assertTrue(all(f"| {r.recorded_at} | {r.text}" in prompt for r in visible))

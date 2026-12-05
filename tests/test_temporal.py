@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from baselines.nl import blind
 from baselines.selectors import temporal_resolver
 from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
@@ -19,7 +20,11 @@ from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, in
 from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
 from benchmarks.schema import Episode, MemoryRecord, Query
 from benchmarks.timelinegen.generator import generate, make_world
+from benchmarks.timelinegen.narrate import narrate, parse, read_day
+from benchmarks.timelinegen.stories import STORIES, make_story
 from benchmarks.timelinegen.validator import validate_episode, validate_split
+from evaluation.factors import deciding_factor
+from evaluation.fields import field_scores
 from evaluation.metrics import summarize
 from evaluation.runner import run_episode
 from sook.memory import MemoryBank
@@ -149,6 +154,24 @@ class TimelineTests(unittest.TestCase):
         same_day = [record("m0", "Old", 0, 0), record("m1", "A", 10, 5), record("m2", "B", 10, 5)]
         self.assertIsNone(gate.select(same_day, query))
 
+    def test_deciding_factor_marks_where_recency_is_not_enough(self):
+        start = date(2021, 1, 1)
+        old = MemoryRecord("m0", "S", "desk", "Old", "", start, None, start, None, "m0")
+        notice = MemoryRecord("m1", "S", "desk", "New", "", start + timedelta(12), None,
+                              start + timedelta(8), None, "m1")
+        # A correction recorded on day 10 postpones the change to day 15.
+        later = replace(notice, memory_id="m2", valid_from=start + timedelta(15),
+                        recorded_at=start + timedelta(10), supersedes="m1", source_id="m2")
+
+        def ask(valid, known):
+            return Query("q", "", "S", "desk", start + timedelta(valid), start + timedelta(known))
+        # Before the correction arrives, the latest valid record is simply right.
+        self.assertEqual(deciding_factor([old, notice], ask(13, 9), "m1"), "valid_time")
+        # After it, the newest valid record (the notice) is revoked: only the link gives "Old".
+        self.assertEqual(deciding_factor([old, notice, later], ask(13, 11), "m0"), "link")
+        self.assertEqual(deciding_factor([old, notice, later], ask(13, 11), "m1"), "unresolved")
+        self.assertEqual(deciding_factor([old], ask(-5, 9), None), "abstain")
+
 
 class AdapterTests(unittest.TestCase):
     def test_dates_points_and_abutting_intervals(self):
@@ -244,6 +267,80 @@ class AdapterTests(unittest.TestCase):
         recall = {key: value["hits"] for key, value in summary["metrics"].items()}
         # Gold is sessions 1 and 2; session 3's evidence sits in an assistant turn, as upstream scores it.
         self.assertEqual((recall["recall_any@1"], recall["recall_all@1"], recall["recall_all@5"]), (1, 0, 1))
+
+
+class NoticeTests(unittest.TestCase):
+    """Notices must state every field (exact read-back) while limited readers miss what they lack."""
+
+    def test_every_wording_reads_back_and_books_do_not_overlap(self):
+        notices = 0
+        for family in range(20):
+            for story in STORIES:
+                for crosses in (True, False):
+                    episode = make_story(f"family-{family:04d}", story, 7, crosses, "test")
+                    for book in ("seen", "unseen"):
+                        for discourse in (False, True):
+                            # narrate raises unless parse + compose recover every field and link.
+                            for r in narrate(episode, book, 7, discourse).records:
+                                notices += 1
+                                self.assertEqual(parse(r.text, r.recorded_at, ("seen",)) is not None,
+                                                 book == "seen", r.text)
+        self.assertGreater(notices, 6000)
+        self.assertEqual(read_day("February 29", date(2023, 3, 1), ("unseen",)), date(2024, 2, 29))
+
+    def test_readers_never_see_fields_and_each_misses_what_it_lacks(self):
+        episode = make_story("family-0007", "postpone", 7, True, "test")
+        hits = lambda nl, method: sum(r["evidence_correct"] for r in run_episode(nl, method))  # noqa: E731
+        n = len(episode.probes)
+        for book in ("seen", "unseen"):
+            plain, discourse = narrate(episode, book, 7), narrate(episode, book, 7, True)
+            self.assertEqual((hits(plain, "nl_rule_full"), hits(discourse, "nl_rule_full")), (n, n))
+            # A date tagger anchored to the posting day reads plain notices but not shifted ones.
+            self.assertEqual(hits(plain, "nl_generic"), n)
+            self.assertLess(hits(discourse, "nl_generic"), n)
+            self.assertEqual(hits(plain, "nl_rule_seen") == n, book == "seen")
+        with self.assertRaises(ValueError):
+            list(run_episode(narrate(episode, "seen", 7), "versioned_rag"))
+        self.assertTrue(all(v is None for k, v in vars(blind(episode.records[0])).items()
+                            if k not in ("memory_id", "text", "recorded_at", "source_id")))
+
+    def test_llm_reader_resolves_what_it_writes(self):
+        from baselines.llm_reader import LLMReader, answer
+        episode = narrate(make_story("family-0007", "chain", 7, True, "test"), "unseen", 7, True)
+        gold = {r.text: r for r in episode.records}
+
+        def oracle(prompt):  # writes the hidden fields of the notice the prompt asks about
+            line = prompt.split("\nNotice [", 1)[1].split("\nJSON:")[0]
+            record = gold[line.split(": ", 1)[1]]
+            return "```json\n" + answer(record, episode.records) + "\n```"
+        reader = LLMReader(oracle)
+        rows = list(run_episode(episode, "llm_reader", reader))
+        self.assertTrue(all(r["evidence_correct"] for r in rows))
+        self.assertEqual(field_scores([episode], lambda records, query: reader.rebuild(records))["exact"], 1.0)
+        rows = list(run_episode(episode, "llm_reader", LLMReader(lambda prompt: "no idea")))
+        self.assertTrue(all(r["selected"] is None for r in rows))
+
+
+class CompareTests(unittest.TestCase):
+    def test_family_sign_flip_and_matching(self):
+        from evaluation.compare import compare, sign_flip_p
+        self.assertAlmostEqual(sign_flip_p([0.1] * 6), 2 / 64)
+        self.assertEqual(sign_flip_p([0.1, -0.1]), 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "predictions.jsonl"
+            rows = [{"method": m, "family": f"f{i}", "query": f"q{q}", "factor": "link" if q else "valid_time",
+                     "evidence_correct": m == "a" or q == 0} for m in ("a", "b") for i in range(6) for q in (0, 1)]
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            result = compare((path, "a"), (path, "b"))
+            self.assertEqual((result["delta"], result["a_better"], result["sign_flip_p"]), (0.5, 6, 2 / 64))
+            self.assertEqual(compare((path, "a"), (path, "b"), "valid_time")["delta"], 0)
+            # As whole units: a's pair (q0, q1) is right in every family, b's never is.
+            paired = [dict(r, episode=r["family"], pair="p") for r in rows]
+            path.write_text("".join(json.dumps(r) + "\n" for r in paired))
+            self.assertEqual(compare((path, "a"), (path, "b"), unit="pair")["delta"], 1.0)
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows if not (r["method"] == "b" and r["family"] == "f0")))
+            with self.assertRaises(ValueError):
+                compare((path, "a"), (path, "b"))
 
 
 class DataSetupTests(unittest.TestCase):

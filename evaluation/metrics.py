@@ -28,6 +28,8 @@ def summarize(rows):
     def joint(group):
         return all(row["evidence_correct"] for row in group)
 
+    by_factor = {f"factor:{name}": accuracy(r for r in rows if r["factor"] == name)
+                 for name in sorted({r["factor"] for r in rows})}
     return {
         "evidence_accuracy": accuracy(rows),
         "answer_accuracy": rate(r["answer_correct"] for r in rows),
@@ -37,12 +39,16 @@ def summarize(rows):
         "abstention_accuracy": accuracy(r for r in rows if r["kind"] == "unknown"),
         "suppression_leakage": rate(r["leaked"] for r in rows if r["has_competitor"]),
         "reactivation_accuracy": rate(joint(g[:2]) for g in switches if g[1]["reactivation"]),
+        # Current answers right but the past lost: what destructive updates do.
+        "over_suppression": rate(g[0]["evidence_correct"] and g[2]["evidence_correct"] and not g[1]["evidence_correct"]
+                                 for g in switches if g[1]["reactivation"]),
         "stateful_switching_accuracy": rate(joint(g) for g in switches),
         "bitemporal_paired_accuracy": rate(joint(g) for g in pairs),
         "temporal_conflict_paired_accuracy": rate(joint(g) for g in valid_pairs),
         "bitemporal_changed": rate(joint(g) for g in pairs if g[0]["gold"] != g[1]["gold"]),
         "bitemporal_unchanged": rate(joint(g) for g in pairs if g[0]["gold"] == g[1]["gold"]),
         "mean_stored_records": mean(r["bank_size"] for r in rows),
+        **by_factor,
     }
 
 

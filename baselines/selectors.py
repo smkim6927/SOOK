@@ -2,7 +2,8 @@
 from sook.retrieval import in_scope, matches, relevance
 
 
-def resolve(records, query, *, corrections):
+def resolve(records, query, *, corrections, specificity=True, effective=True):
+    """`specificity` and `effective` exist only to ablate the rule (evaluation/factors.py)."""
     revoked = {r.supersedes for r in records if r.supersedes} if corrections else set()
     active = [r for r in records if matches(r, query) and in_scope(r, query)
               and r.memory_id not in revoked and r.applies(query.valid_at)]
@@ -10,7 +11,8 @@ def resolve(records, query, *, corrections):
         return None
 
     def priority(record):
-        return (record.condition is not None, record.valid_from, record.recorded_at)
+        order = (record.valid_from, record.recorded_at) if effective else (record.recorded_at,)
+        return (specificity and record.condition is not None, *order)
 
     best = max(map(priority, active))
     tied = [r for r in active if priority(r) == best]
