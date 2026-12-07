@@ -1,4 +1,4 @@
-"""Question answering over a dated context: full context, BM25 retrieval, and three fact memories.
+"""Question answering over a dated context: full context, BM25 and dense retrieval, and three fact memories.
 
 All methods use one LLM and one answer prompt; they differ only in what memory reaches it.
 The three fact memories share one extraction (each context item is read once, with its arrival
@@ -43,6 +43,7 @@ Include changes and corrections as new facts. Write only the JSON lines; write n
 
 {text}"""
 WORD = re.compile(r"\w+")
+CHUNK = 400  # retrieval chunk size in model tokens
 
 
 def item_text(item):
@@ -87,9 +88,15 @@ def chunks(items, count, size):
     return out
 
 
-def rag(case, question, count, budget, size=400):
+def rag(case, question, count, budget, size=CHUNK, scores=None):
+    """Top-scoring chunks that fit, in arrival order. Scores are BM25 unless given (dense retrieval
+    computes them in a separate GPU step, one per chunk of the visible items)."""
     pieces = chunks(tuple(case.items[:question.visible]), count, size)
-    scores = _bm25([text for _, text in pieces], question.text)
+    if scores is None:
+        scores = _bm25([text for _, text in pieces], question.text)
+    elif len(scores) != len(pieces):
+        raise ValueError(f"{len(scores)} retrieval scores for {len(pieces)} chunks: rerun `retrieve` "
+                         "with the same answer model")
     picked, used = [], 0
     for i in sorted(range(len(pieces)), key=lambda i: -scores[i]):
         item, text = pieces[i]
@@ -213,4 +220,4 @@ def memory_view(facts, case, question, mode, count, budget):
 
 
 MEMORIES = ("mem_latest", "mem_append", "mem_bitemporal")
-METHODS = ("full", "rag", *MEMORIES)
+METHODS = ("full", "rag", "rag_dense", *MEMORIES)

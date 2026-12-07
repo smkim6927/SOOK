@@ -40,6 +40,14 @@ class Stub:
         return out
 
 
+def embed(texts):
+    """Stub dense embedder: word counts over a tiny vocabulary, unit length."""
+    import torch
+    words = ("residence", "darwin", "melbourne", "chat")
+    vectors = torch.tensor([[float(t.lower().count(w)) for w in words] + [.1] for t in texts])
+    return torch.nn.functional.normalize(vectors, dim=-1)
+
+
 def case(texts, questions):
     items = tuple(qa.Item(i, f"2024-01-{i + 1:02d}", t) for i, t in enumerate(texts))
     return qa.Case("memconflict", "c1", items, tuple(questions))
@@ -64,6 +72,17 @@ class MemoryViewTests(unittest.TestCase):
         self.assertNotIn("[arrived", view(facts, late, "mem_append"))
         self.assertNotIn("Melbourne", view(facts, early, "mem_bitemporal"))  # not yet known
         self.assertIn("asked on 2024-01-04", both)
+
+
+class RetrievalTests(unittest.TestCase):
+    def test_given_scores_choose_the_chunks(self):
+        c = case(["user residence is Darwin.", "chat", "user residence is Melbourne."], [])
+        q = qa.Question("q", "k", "where?", ("x",), 3)
+        memory = mq.rag(c, q, Stub.count, 20, scores=[0.1, 0.0, 0.9])  # room for one chunk
+        self.assertIn("Melbourne", memory)
+        self.assertNotIn("Darwin", memory)
+        with self.assertRaises(ValueError):
+            mq.rag(c, q, Stub.count, 20, scores=[0.1, 0.9])
 
 
 class LoaderTests(unittest.TestCase):
@@ -110,7 +129,16 @@ class HarnessTests(unittest.TestCase):
                   qa.Question("q2", "dynamic_conflict", "what is the residence?", ("Darwin",), 1, "2024-01-01")])
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bench_qa, "select_cases", lambda d, a: [c]):
             run = Path(tmp)
+            bench_qa.retrieve(bench_qa.parse(["retrieve", "--dataset", "memconflict", "--output", str(run)]),
+                              embed, Stub.count)
+            dense = json.loads((run / "memconflict/dense_retrieval.json").read_text())["scores"]
+            self.assertEqual([len(dense[f"c1\t{q}"]) for q in ("q1", "q2")], [3, 1])  # visible chunks only
             bench_qa.answer(bench_qa.parse(["answer", "--dataset", "memconflict", "--output", str(run)]), Stub())
+            config = json.loads((run / "memconflict/config.json").read_text())
+            (run / "memconflict/rag_dense/predictions.jsonl").unlink()
+            bench_qa.answer(bench_qa.parse(["answer", "--dataset", "memconflict", "--output", str(run)]), Stub())
+            rerun = json.loads((run / "memconflict/config.json").read_text())
+            self.assertEqual((rerun["facts"], rerun["dense"]["chunks"]), (config["facts"], 3))  # kept across reruns
             bench_qa.judge(bench_qa.parse(["judge", "--runs", str(run)]), Stub())
             rows = {m: [json.loads(line) for line in
                         (run / "memconflict" / m / "predictions.jsonl").read_text().splitlines()] for m in mq.METHODS}

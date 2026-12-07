@@ -10,6 +10,44 @@ import sys
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 
 
+def commit(name, revision=None):
+    try:
+        from huggingface_hub import HfApi
+        return HfApi().model_info(name, revision=revision).sha
+    except Exception:  # offline or a local path: the revision argument is all we know
+        return revision
+
+
+class Embedder:
+    """Dense text vectors (unit length, as a float32 tensor) from the [CLS] state, as BGE-M3's dense
+    retrieval does. Texts longer than `max_length` tokens are cut at the end."""
+
+    def __init__(self, model="BAAI/bge-m3", revision=None, batch_size=32, max_length=2048, device="cuda"):
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError(f"torch {torch.__version__} (CUDA build {torch.version.cuda}) sees no GPU")
+        self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision)
+        dtype = torch.float16 if device == "cuda" else torch.float32
+        self.model = AutoModel.from_pretrained(model, revision=revision, dtype=dtype).to(device).eval()
+        self.batch_size, self.max_length, self.device = batch_size, max_length, device
+        self.name, self.commit = model, commit(model, revision)
+
+    def __call__(self, texts):
+        import torch
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))  # similar lengths, little padding
+        out = [None] * len(texts)
+        with torch.inference_mode():
+            for start in range(0, len(order), self.batch_size):
+                ids = order[start:start + self.batch_size]
+                batch = self.tokenizer([texts[i] for i in ids], padding=True, truncation=True,
+                                       max_length=self.max_length, return_tensors="pt").to(self.device)
+                vectors = self.model(**batch).last_hidden_state[:, 0].float()
+                for i, v in zip(ids, torch.nn.functional.normalize(vectors, dim=-1).cpu(), strict=True):
+                    out[i] = v
+        return torch.stack(out) if out else torch.zeros(0, self.model.config.hidden_size)
+
+
 class Generator:
     def __init__(self, model, revision=None, backend="auto", max_model_len=32768, device=None,
                  batch_tokens=65536, batch_size=16):
@@ -39,14 +77,7 @@ class Generator:
                                    "check the driver against the CUDA build, or pass device='cpu' on purpose")
             self.model = AutoModelForCausalLM.from_pretrained(model, revision=revision, dtype=torch.bfloat16)
             self.model.to(device or "cuda").eval()
-        self.commit = self._commit()
-
-    def _commit(self):
-        try:
-            from huggingface_hub import HfApi
-            return HfApi().model_info(self.name, revision=self.revision).sha
-        except Exception:  # offline or a local path: the revision argument is all we know
-            return self.revision
+        self.commit = commit(model, revision)
 
     @lru_cache(maxsize=500_000)  # noqa: B019 (one generator per process)
     def count(self, text):

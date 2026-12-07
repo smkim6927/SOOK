@@ -1,5 +1,6 @@
 """Public-benchmark QA: answer with each method, judge the answers, summarize.
 
+  python -m evaluation.bench_qa retrieve --dataset memconflict --model Qwen/Qwen3-8B --output RUN [sampling]
   python -m evaluation.bench_qa answer  --dataset memconflict --model Qwen/Qwen3-8B --output RUN [sampling]
   python -m evaluation.bench_qa judge   --runs RUN --model Qwen/Qwen3-8B
   python -m evaluation.bench_qa summary --runs RUN > results.md
@@ -9,8 +10,10 @@
 `family` so evaluation/compare.py can compare methods case by case) and caches the fact
 extraction in RUN/<dataset>/extractions.jsonl. `judge` asks a model whether each answer matches
 the reference and writes metrics.json; `match` (a reference string inside the answer) is kept
-beside it for short-answer datasets. Answering and judging are separate runs so that two
-models never share the GPU.
+beside it for short-answer datasets. `retrieve` scores every chunk for every question with a
+dense embedder (BGE-M3) into RUN/<dataset>/dense_retrieval.json, which `answer` reads for
+rag_dense; it must get the same sampling options and answer model. Embedding, answering and
+judging are separate runs so that two models never share the GPU.
 """
 import argparse
 from collections import defaultdict
@@ -115,6 +118,45 @@ def extract(cases, generate, args, cache_path):
     return {cid: [f for uid, _ in units for f in cache[uid]["facts"]] for cid, units in plan.items()}
 
 
+def _key(case, question):
+    return f"{case.case_id}\t{question.qid}"
+
+
+def retrieve(args, embed=None, count=None):
+    """Dense retrieval scores for rag_dense: one per chunk of the items each question can see."""
+    for dataset in args.dataset:
+        cases = select_cases(dataset, args)
+        path = args.output / dataset / "dense_retrieval.json"
+        keys = {_key(c, q) for c in cases for q in c.questions}
+        if path.exists() and keys <= json.loads(path.read_text())["scores"].keys():
+            continue
+        if embed is None:
+            from sook.llm import Embedder
+            embed = Embedder(args.embedder, args.embedder_revision)
+        if count is None:  # chunks are cut with the answer model's tokenizer, as in `answer`
+            from functools import lru_cache
+            from transformers import AutoTokenizer
+            tokenizer = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+            count = lru_cache(maxsize=500_000)(lambda t: len(tokenizer.encode(t, add_special_tokens=False)))
+        pieces = {c.case_id: mq.chunks(tuple(c.items[:max(q.visible for q in c.questions)]), count, mq.CHUNK)
+                  for c in cases}
+        vectors = embed([text for c in cases for _, text in pieces[c.case_id]])
+        queries = embed([q.text for c in cases for q in c.questions])
+        scores, start, n = {}, 0, 0
+        for c in cases:
+            block = vectors[start:start + len(pieces[c.case_id])]
+            start += len(pieces[c.case_id])
+            for q in c.questions:
+                seen = {item.index for item in c.items[:q.visible]}
+                visible = sum(item.index in seen for item, _ in pieces[c.case_id])  # a prefix of the chunks
+                scores[_key(c, q)] = [round(float(x), 5) for x in block[:visible] @ queries[n]]
+                n += 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"embedder": getattr(embed, "name", None), "commit": getattr(embed, "commit", None),
+                                    "chunks": start, "scores": scores}) + "\n", encoding="utf-8")
+        print(f"{dataset}: dense scores for {len(scores)} questions over {start} chunks", flush=True)
+
+
 def answer(args, generate=None):
     if generate is None:
         from sook.llm import Generator
@@ -124,7 +166,9 @@ def answer(args, generate=None):
         out = args.output / dataset
         out.mkdir(parents=True, exist_ok=True)
         questions = [(c, q) for c in cases for q in c.questions]
-        config = {"dataset": dataset, "model": args.model, "revision": args.revision,
+        # A rerun computes only missing methods, so keep what earlier runs recorded (facts, truncation).
+        previous = json.loads((out / "config.json").read_text()) if (out / "config.json").exists() else {}
+        config = {**previous, "dataset": dataset, "model": args.model, "revision": args.revision,
                   "commit": getattr(generate, "commit", None), "backend": getattr(generate, "backend", None),
                   "cases": len(cases), "questions": len(questions), "seed": args.seed,
                   "sampling": {**DEFAULTS[dataset], **{k: getattr(args, k) for k in
@@ -133,9 +177,16 @@ def answer(args, generate=None):
                                                             "unit_tokens", "answer_tokens", "extract_tokens")},
                   "kinds": dict(sorted(_count(q.kind for _, q in questions).items()))}
         facts = None
+        dense_path = out / "dense_retrieval.json"
+        dense = json.loads(dense_path.read_text()) if dense_path.exists() else None
+        if dense:
+            config["dense"] = {k: dense[k] for k in ("embedder", "commit", "chunks")}
         for method in args.methods:
             path = out / method / "predictions.jsonl"
             if path.exists() and sum(1 for _ in path.open()) == len(questions):
+                continue
+            if method == "rag_dense" and not (dense and {_key(c, q) for c, q in questions} <= dense["scores"].keys()):
+                print(f"{dataset}: skipping rag_dense; run `retrieve` with the same options first", flush=True)
                 continue
             if method in mq.MEMORIES and facts is None:
                 facts = extract(cases, generate, args, out / "extractions.jsonl")
@@ -146,10 +197,18 @@ def answer(args, generate=None):
                     prompts.append(mq.full_context(case, q, generate.count, args.context_tokens))
                 elif method == "rag":
                     prompts.append(mq.rag(case, q, generate.count, args.rag_tokens))
+                elif method == "rag_dense":
+                    prompts.append(mq.rag(case, q, generate.count, args.rag_tokens,
+                                          scores=dense["scores"][_key(case, q)]))
                 else:
                     prompts.append(mq.memory_view(facts[case.case_id], case, q, method, generate.count,
                                                   args.memory_tokens))
+            before = getattr(generate, "truncated", 0)
             replies = generate(prompts, args.answer_tokens)
+            if not isinstance(config.get("truncated_prompts"), dict):  # older runs stored one total
+                earlier = config.pop("truncated_prompts", None)
+                config["truncated_prompts"] = {} if earlier is None else {"earlier": earlier}
+            config["truncated_prompts"][method] = getattr(generate, "truncated", 0) - before
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", encoding="utf-8") as writer:
                 for (case, q), p, reply in zip(questions, prompts, replies, strict=True):
@@ -159,7 +218,6 @@ def answer(args, generate=None):
                         "prediction": reply, "prompt_tokens": generate.count(p),
                         "match": matches(reply, q.answers), "factor": None}, ensure_ascii=False) + "\n")
             print(f"{dataset} {method}: {len(questions)} answers", flush=True)
-        config["truncated_prompts"] = getattr(generate, "truncated", 0)
         (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
@@ -272,15 +330,19 @@ def parse(argv=None):
     model.add_argument("--revision")
     model.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
     model.add_argument("--max-model-len", type=int, default=32768)
-    a = commands.add_parser("answer", parents=[model])
-    a.add_argument("--dataset", nargs="+", choices=list(LOADERS), required=True)
-    a.add_argument("--output", type=Path, required=True)
+    sampling = argparse.ArgumentParser(add_help=False)
+    sampling.add_argument("--dataset", nargs="+", choices=list(LOADERS), required=True)
+    sampling.add_argument("--output", type=Path, required=True)
+    sampling.add_argument("--max-cases", type=int)
+    sampling.add_argument("--per-case", type=int)
+    sampling.add_argument("--max-item-chars", type=int)
+    sampling.add_argument("--case-filter", help="regular expression on case IDs")
+    sampling.add_argument("--seed", type=int, default=911)
+    r = commands.add_parser("retrieve", parents=[model, sampling])
+    r.add_argument("--embedder", default="BAAI/bge-m3")
+    r.add_argument("--embedder-revision")
+    a = commands.add_parser("answer", parents=[model, sampling])
     a.add_argument("--methods", nargs="+", choices=mq.METHODS, default=list(mq.METHODS))
-    a.add_argument("--max-cases", type=int)
-    a.add_argument("--per-case", type=int)
-    a.add_argument("--max-item-chars", type=int)
-    a.add_argument("--case-filter", help="regular expression on case IDs")
-    a.add_argument("--seed", type=int, default=911)
     a.add_argument("--context-tokens", type=int, default=28000)
     a.add_argument("--rag-tokens", type=int, default=6000)
     a.add_argument("--memory-tokens", type=int, default=12000)
@@ -293,12 +355,16 @@ def parse(argv=None):
     s.add_argument("--runs", type=Path, required=True)
     i = commands.add_parser("inspect", help="print the first raw row of each file of a dataset")
     i.add_argument("--dataset", nargs=1, choices=list(LOADERS), required=True)
-    return parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown and args.command != "retrieve":  # retrieve ignores answer-only options passed in EXTRA
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    return args
 
 
 def main(argv=None):
     args = parse(argv)
-    {"answer": answer, "judge": judge, "summary": summary, "inspect": inspect}[args.command](args)
+    {"retrieve": retrieve, "answer": answer, "judge": judge, "summary": summary,
+     "inspect": inspect}[args.command](args)
 
 
 if __name__ == "__main__":

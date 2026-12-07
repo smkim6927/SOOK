@@ -23,7 +23,11 @@ mkdir -p "$out"
 # shellcheck disable=SC2086
 "$py" scripts/fetch_external.py --datasets $datasets
 for dataset in $datasets; do
-    # One process per dataset: a loader that fails on an unseen schema does not stop the others.
+    # One process per dataset and step: a loader that fails on an unseen schema does not stop the
+    # others, and the embedder (retrieve, for rag_dense) leaves the GPU before the answer model loads.
+    # shellcheck disable=SC2086
+    "$py" -m evaluation.bench_qa retrieve --dataset "$dataset" --model "$model" --output "$out" ${EXTRA:-} \
+        || echo "== $dataset: retrieve failed (rag_dense skipped)" >> "$log"
     # shellcheck disable=SC2086
     if ! "$py" -m evaluation.bench_qa answer --dataset "$dataset" --model "$model" --output "$out" ${EXTRA:-}; then
         { echo "== $dataset failed; first raw rows:"; "$py" -m evaluation.bench_qa inspect --dataset "$dataset"; } >> "$log" 2>&1 || true
