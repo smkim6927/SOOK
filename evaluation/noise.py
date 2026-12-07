@@ -23,7 +23,7 @@ from evaluation.runner import run_episode
 
 KINDS = ("date", "link", "end", "status", "anchor")
 METHODS = ("temporal_resolver", "hard_forgetting", "versioned_rag")
-METRICS = ("evidence_accuracy", "stateful_switching_accuracy", "bitemporal_paired_accuracy", "over_suppression")
+METRICS = ("evidence_accuracy", "reactivation_accuracy", "bitemporal_paired_accuracy", "over_suppression")
 
 
 def corrupt(record, kind, rng):
@@ -76,7 +76,7 @@ def main():
     table = curve(episodes, args.rates, range(args.seeds))
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "noise.json").write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
-    print("| error | p | method | evidence | E2 switching | E4 bitemporal | over-suppression |")
+    print("| error | p | method | evidence | E2 reactivation | E4 bitemporal | over-suppression |")
     print("|---|---|---|---|---|---|---|")
     for row in table:
         print(f"| {row['kind']} | {row['p']:.2f} | {row['method']} | "

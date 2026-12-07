@@ -26,7 +26,7 @@
 **검증:** 단위 테스트, 분포 출력
 **의존:** Task 1 · **파일:** `benchmarks/timelinegen/stories.py`, `src/sook/pipeline.py`, `tests/test_temporal.py` · **규모:** L
 
-## Task 6: 사용자 공지 브랜치 현상의 통합 (사용자 결정 후)
+## Task 6: 사용자 공지 브랜치 현상의 통합 — 완료 (`8768aae`, `7777ed6`)
 **설명:** 행사 날짜 연결, 서명본/초안 권위, 숫자 단어 상대일을 NL 문형·현상으로 옮기고, 같은 runner와 지표로 평가한다. 권위는 스키마·Resolver에 `status`가, 사건 기준일은 공지 간 판독(`compose`)이 필요하다. `paired_sft`의 `choose_batch`(그 브랜치)와 `text_only`(이 브랜치)는 `choose_batch([choice_prompt(records, query, self.text_only)])`로 합친다.
 **완료 기준:**
 - [ ] 왕복 파싱 테스트 유지
@@ -34,7 +34,7 @@
 **의존:** Task 2, 사용자 결정 · **규모:** L
 
 ## Gate R1 (12/8)
-- [ ] HF 환경 `sh experiments/nl/run.sh llm` · [ ] 필드 정확도·E2/E4로 판정 ([plan.md](plan.md) 반증 기준) · [ ] 사람 검토
+- [ ] A100 환경 `sh experiments/nl/run.sh gpu` · [ ] 필드 정확도·E2/E4로 판정 ([plan.md](plan.md) 반증 기준) · [ ] 사람 검토
 
 ## Task 8, 9, 13, 14 (Phase 2) · Task 11 축소 (Phase 3)
 [plan.md](plan.md) 참고. 각 실행은 `experiments/nl/run.sh`에 명령으로 남기고, 결과는 `experiments/nl.md`에 필드·결정 요소·family별로 기록한다. Task 7(날짜 프로브)은 30분짜리만, Task 10·12는 잘라냈다.

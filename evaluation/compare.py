@@ -19,7 +19,8 @@ from statistics import mean, quantiles
 
 def family_accuracy(path, method, factor=None, unit="query"):
     """Per family, the share of units answered correctly. `unit` is a query, or a whole
-    switching triplet (`switch`, E2), bitemporal pair (`pair`, E4) or matched-world probe pair
+    switching triplet (`switch`, E3; equal to E2 for selectors without state between queries),
+    bitemporal pair (`pair`, E4) or matched-world probe pair
     (`contrast`: the same probe in both worlds) that counts only if every query in it is correct."""
     if factor and unit != "query":
         raise ValueError("a factor selects queries, so it cannot be combined with switch or pair units")
@@ -48,13 +49,15 @@ def family_accuracy(path, method, factor=None, unit="query"):
 def sign_flip_p(differences, *, draws=100_000, seed=911):
     """Two-sided p of the mean difference under random sign flips (exact up to 20 families)."""
     observed = abs(mean(differences))
-    if len(differences) <= 20:
+    exact = len(differences) <= 20
+    if exact:
         flips = list(product((1, -1), repeat=len(differences)))
     else:
         rng = Random(seed)
         flips = [[rng.choice((1, -1)) for _ in differences] for _ in range(draws)]
     extreme = sum(abs(mean(s * d for s, d in zip(signs, differences))) >= observed - 1e-12 for signs in flips)
-    return extreme / len(flips)
+    # Monte Carlo counts the observed signs as one draw, so p is never 0 (Phipson & Smyth 2010).
+    return extreme / len(flips) if exact else (extreme + 1) / (len(flips) + 1)
 
 
 def bootstrap_interval(differences, *, draws=10_000, seed=911):
@@ -87,7 +90,7 @@ def main():
     parser.add_argument("--b", type=spec, required=True, help="predictions.jsonl:method")
     parser.add_argument("--factor", help="score only queries with this deciding factor")
     parser.add_argument("--unit", choices=("query", "switch", "pair", "contrast"), default="query",
-                        help="switch: E2 triplets, pair: E4 bitemporal pairs, contrast: one probe in both "
+                        help="switch: E3 triplets (= E2 without state), pair: E4 pairs, contrast: one probe in both "
                              "matched worlds; each counts only if wholly correct")
     parser.add_argument("--seed", type=int, default=911)
     parser.add_argument("--output", type=Path, help="also write the full JSON here")
@@ -97,7 +100,7 @@ def main():
         args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     low, high = result["ci95"]
     print(f"{args.a[1]} - {args.b[1]}: {result['delta']:+.3f} [{low:+.3f}, {high:+.3f}] over "
-          f"{result['families']} families ({result['units']} {args.unit} units), sign-flip p={result['sign_flip_p']:.4f}, "
+          f"{result['families']} families ({result['units']} {args.unit} units), sign-flip p={result['sign_flip_p']:.2g}, "
           f"better in {result['a_better']}/{result['b_better']} families")
 
 

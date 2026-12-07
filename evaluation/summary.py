@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-METRICS = (("evidence_accuracy", "evidence"), ("stateful_switching_accuracy", "E2"),
+METRICS = (("evidence_accuracy", "evidence"), ("reactivation_accuracy", "E2"),
            ("bitemporal_paired_accuracy", "E4"), ("over_suppression", "over-supp."),
            ("factor:link", "link"), ("factor:status", "status"), ("factor:anchor", "anchor"))
 FIELDS = (("exact", "fields exact"), ("valid_from", "effective"), ("link_recall", "link recall"))
