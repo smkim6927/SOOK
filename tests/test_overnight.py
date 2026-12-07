@@ -81,6 +81,31 @@ class OvernightTests(unittest.TestCase):
             )[0]
         )
 
+    def test_conflicting_reference_and_negated_change(self):
+        row = {
+            "family": "c",
+            "query": "q",
+            "dataset": "memconflict",
+            "kind": "static_conflict",
+            "question": "When was Ada born?",
+            "gold": ["Records disagree. The correct date is April 2, 1980; another source lists 1983-01-01."],
+            "prediction": "Ada was born on 1983-01-01.",
+        }
+        self.assertEqual(scoring.deterministic(row), (False, "designated_date"))
+        self.assertTrue(scoring.deterministic({**row, "prediction": "Ada was born on 1980-04-02."})[0])
+        self.assertFalse(
+            scoring.deterministic(
+                {
+                    **row,
+                    "question": "Did her status change?",
+                    "kind": "dynamic_conflict",
+                    "gold": ["Yes."],
+                    "prediction": "Her status did not change.",
+                }
+            )[0]
+        )
+        self.assertEqual(scoring.references({**row, "question": "Which sources disagree?"}), row["gold"])
+
     def test_ablation_extraction_and_resume(self):
         case = Case(
             "memconflict",

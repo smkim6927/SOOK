@@ -1,6 +1,7 @@
 """Independent answer equivalence and strict deterministic shortcuts for the archived English QA."""
 
 from collections import defaultdict
+from datetime import datetime
 import re
 import unicodedata
 
@@ -50,6 +51,40 @@ def unanswerable(row):
     return row["dataset"] == "longmemeval" and row["kind"].endswith("/abstention")
 
 
+# Static-conflict references can contain both an authoritative value and a foil.
+# Project only an explicitly designated target, and only for a direct value question.
+TARGET = re.compile(
+    r"\bcorrect [^.;:]{1,70}? is\s*:?\s*(.+?)"
+    r"(?=;|[.]\s+(?:another|other|one|the|a|some|records|sources)\b|"
+    r"\s+[—–]\s+|,?\s+(?:although|though|but|while|whereas|despite)\b|\.$|$)",
+    re.I,
+)
+DATE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|(?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December) \d{1,2}, \d{4})\b",
+    re.I,
+)
+
+
+def references(row):
+    if row["kind"] != "static_conflict" or re.search(r"conflict|disagree|inconsisten", row["question"], re.I):
+        return row["gold"]
+    match = TARGET.search(row["gold"][0])
+    return [match[1].strip()] if match else row["gold"]
+
+
+def dates(text):
+    found = []
+    for match in DATE.finditer(text):
+        value = match[0]
+        try:
+            date = datetime.strptime(value, "%Y-%m-%d" if value[0].isdigit() else "%B %d, %Y").date()
+        except ValueError:
+            continue
+        found.append(date)
+    return found
+
+
 def deterministic(row):
     prediction = final_answer(row["prediction"])
     if normalize(prediction) in EMPTY:
@@ -58,7 +93,16 @@ def deterministic(row):
         # A refusal on a labelled abstention item is valid unless it asserts a conflicting answer.
         if not unanswerable(row) or REFUSAL.fullmatch(normalize(prediction)):
             return unanswerable(row), "refusal"
-    answers = {normalize(a) for a in row["gold"] if a.strip()}
+    targets = references(row)
+    answers = {normalize(a) for a in targets if a.strip()}
+    if (
+        targets != row["gold"]
+        and DATE.fullmatch(targets[0])
+        and not re.search(r"\b(?:not|or|maybe|possibly|perhaps|wrong|incorrect)\b", prediction, re.I)
+    ):
+        wanted, given = dates(targets[0]), dates(prediction)
+        if len(wanted) == len(given) == 1:
+            return wanted == given, "designated_date"
     if normalize(prediction) in answers:
         return True, "exact"
     if unanswerable(row) and not re.search(
@@ -67,6 +111,12 @@ def deterministic(row):
     ):
         return False, "substantive_on_unanswerable"
     if row["dataset"] == "memconflict" and answers in ({"yes"}, {"no"}):
+        if re.search(
+            r"\b(?:did not change|has not changed|remained unchanged|hasn't changed|didn't change)\b",
+            prediction,
+            re.I,
+        ) and not re.search(r"\b(?:but|while|although|however)\b", prediction, re.I):
+            return "no" in answers, "binary"
         polarity = re.match(r"^(yes|no)(?:$|[,.!\s])", normalize(prediction))
         if polarity and not re.search(r"\b(?:but|however|actually|instead)\b", prediction, re.I):
             return polarity[1] in answers, "binary"
@@ -90,8 +140,16 @@ class Equivalence:
             AutoModelForSequenceClassification.from_pretrained(JUDGE, revision=JUDGE_REV).to(device).eval()
         )
         self.device = device
+        self.probabilities = {}
 
     def __call__(self, examples):
+        missing = list(dict.fromkeys(x for x in examples if x not in self.probabilities))
+        if missing:
+            probabilities = self.predict(missing)
+            self.probabilities.update(zip(missing, probabilities, strict=True))
+        return [self.probabilities[x] for x in examples]
+
+    def predict(self, examples):
         # Pinned model card: candidate is segment 0 and reference + question form segment 1.
         left = [f"[CLS] {p} [SEP]" for q, a, p in examples]
         right = [f"{a} [SEP] {q} [SEP]" for q, a, p in examples]
@@ -117,11 +175,14 @@ def score_batch(batch, judge):
                 "rule": rule,
                 "answerable": not unanswerable(row),
                 "explicit_abstention": abstains(row["prediction"]),
+                "judge_input_hash": io.digest([row["question"], references(row), row["prediction"]])
+                if rule == "bem"
+                else None,
                 "input_hash": io.digest([row["question"], row["gold"], row["prediction"]]),
             }
         )
         if correct is None:
-            for ref in row["gold"]:
+            for ref in references(row):
                 requests[row["question"], ref, row["prediction"]].append(i)
     probs = defaultdict(list)
     if requests:

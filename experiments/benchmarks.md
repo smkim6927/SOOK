@@ -116,7 +116,9 @@ wandb, numpy and the data extras. The independent judge uses a pinned public BEM
 - P0 rebuilds all sampled IDs from checksum-verified releases, checks questions and references,
   and writes new judgment journals alongside their manifests. Recast AToKe uses whole-entity alias
   exact match. MINTEval counts retain signs. MemConflict bare binary references get polarity scoring.
-  Exact answers and explicit refusals are resolved first. Remaining free-text equivalence goes to
+  For direct MemConflict static-value questions, an explicitly designated correct value takes
+  precedence over the competing value in the reference. A unique stated birth date is compared
+  deterministically when the response asserts a single date. Exact answers and explicit refusals are resolved first. Remaining free-text equivalence goes to
   BEM with the question, reference and response. The explicit abstention rate is an operational
   pattern-based rate. The abstention subset is identified by the LongMemEval source annotation.
   BEM confidence is recorded for audit. AToKe's historical and updated pair is matched by edit ID.
