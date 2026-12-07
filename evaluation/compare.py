@@ -17,11 +17,12 @@ from random import Random
 from statistics import mean, quantiles
 
 
-def family_accuracy(path, method, factor=None, unit="query"):
+def family_accuracy(path, method, factor=None, unit="query", field="evidence_correct"):
     """Per family, the share of units answered correctly. `unit` is a query, or a whole
     switching triplet (`switch`, E3; equal to E2 for selectors without state between queries),
     bitemporal pair (`pair`, E4) or matched-world probe pair
-    (`contrast`: the same probe in both worlds) that counts only if every query in it is correct."""
+    (`contrast`: the same probe in both worlds) that counts only if every query in it is correct.
+    `field` names the row's correctness flag (bench_qa uses its deterministic `match`)."""
     if factor and unit != "query":
         raise ValueError("a factor selects queries, so it cannot be combined with switch or pair units")
     units = defaultdict(list)
@@ -31,12 +32,12 @@ def family_accuracy(path, method, factor=None, unit="query"):
             if row["method"] != method or (factor and row.get("factor") != factor):
                 continue
             if unit == "query":
-                units[row["family"], row["query"]].append(row["evidence_correct"])
+                units[row["family"], row["query"]].append(row[field])
             elif unit == "contrast":
                 if row.get("contrast") is not None:
-                    units[row["family"], row["contrast"]].append(row["evidence_correct"])
+                    units[row["family"], row["contrast"]].append(row[field])
             elif row[unit] is not None:
-                units[row["family"], (row["episode"], row[unit])].append(row["evidence_correct"])
+                units[row["family"], (row["episode"], row[unit])].append(row[field])
     hits, counts = defaultdict(int), defaultdict(int)
     for (family, _), correct in units.items():
         counts[family] += 1
@@ -67,10 +68,10 @@ def bootstrap_interval(differences, *, draws=10_000, seed=911):
     return cuts[0], cuts[-1]
 
 
-def compare(a, b, factor=None, *, unit="query", seed=911):
+def compare(a, b, factor=None, *, unit="query", seed=911, field="evidence_correct"):
     """`a` and `b` are (predictions path, method name)."""
-    acc_a, n_a = family_accuracy(*a, factor, unit)
-    acc_b, n_b = family_accuracy(*b, factor, unit)
+    acc_a, n_a = family_accuracy(*a, factor, unit, field)
+    acc_b, n_b = family_accuracy(*b, factor, unit, field)
     if acc_a.keys() != acc_b.keys() or n_a != n_b:
         raise ValueError("both methods must cover the same families with the same queries")
     families = sorted(acc_a)

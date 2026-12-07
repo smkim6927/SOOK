@@ -44,7 +44,7 @@ TimelineGen에는 두 가지 생성 방식이 있다. 기본(고정 이야기)�
 
 ## 공개 벤치마크 QA
 
-방법의 효과는 공개 벤치마크로 판단한다. TimelineGen은 통제 점검용이다. `evaluation/bench_qa.py`는 MemConflict, LongMemEval-S, MemoryAgentBench Conflict Resolution, MINTEval, AToKe(문맥형으로 재구성)를 사례·날짜 붙은 문맥 항목·질문으로 읽는다(`benchmarks/qa.py`). 같은 LLM으로 `full`, `rag`, `mem_latest`, `mem_append`, `mem_bitemporal`을 비교한다. 기억 3종은 같은 사실 추출을 쓰고 저장 방식만 다르다. 채점은 LLM judge와 문자열 일치로 하고, 구간과 검정은 사례 단위로 한다. [실험 설계와 실행](../experiments/benchmarks.md)
+방법의 효과는 공개 벤치마크로 판단한다. TimelineGen은 통제 점검용이다. `evaluation/bench_qa.py`는 MemConflict, LongMemEval-S, MemoryAgentBench Conflict Resolution, MINTEval, AToKe(문맥형으로 재구성)를 사례·날짜 붙은 문맥 항목·질문으로 읽는다(`benchmarks/qa.py`). 같은 LLM으로 `full`, `rag`, `mem_latest`, `mem_append`, `mem_bitemporal`을 비교한다. 기억 3종은 같은 사실 추출을 쓰고 저장 방식만 다르다. 채점은 결정론적이다(정규화 포함 일치, 완전 일치, 토큰 F1). LLM judge는 쓰지 않는다. 구간과 검정은 사례 단위로 한다. [실험 설계와 실행](../experiments/benchmarks.md)
 
 ## 후속 실험
 

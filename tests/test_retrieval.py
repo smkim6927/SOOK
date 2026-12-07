@@ -1,0 +1,65 @@
+"""Deterministic retrieval metrics and the BEIR-layout baseline runner (stub embedder, no GPU)."""
+import json
+import math
+from pathlib import Path
+import tempfile
+import unittest
+
+from evaluation import retrieval_eval
+from evaluation.retrieval_metrics import aggregate, per_query
+
+
+class MetricTests(unittest.TestCase):
+    def test_hand_computed_values(self):
+        qrels = {"q": {"a": 2, "c": 1}}
+        rows = per_query(qrels, {"q": {"b": .9, "a": .8, "c": .1}}, ks=(1, 3))
+        r = rows["q"]
+        self.assertEqual((r["success@1"], r["recall@3"], r["mrr@3"]), (0., 1., .5))
+        ideal = 2 + 1 / math.log2(3)
+        self.assertAlmostEqual(r["ndcg@3"], (2 / math.log2(3) + 1 / math.log2(4)) / ideal)
+
+    def test_ties_and_missing_queries(self):
+        rows = per_query({"q": {"a": 1}, "r": {"x": 1}}, {"q": {"b": 1., "a": 1.}}, ks=(1,))
+        self.assertEqual(rows["q"]["success@1"], 1.)  # tie broken by id: "a" before "b"
+        self.assertEqual(rows["r"]["success@1"], 0.)  # absent from the run
+        self.assertEqual(aggregate(rows)["success@1"], .5)
+
+
+def stub_embed(texts, bar=None):
+    """Bag of a few words, so 'subsidy' queries find subsidy articles regardless of version."""
+    import torch
+    words = ("subsidy", "contract", "tax")
+    v = torch.tensor([[float(t.lower().count(w)) for w in words] + [.01] for t in texts])
+    return torch.nn.functional.normalize(v, dim=-1)
+
+
+class RunnerTests(unittest.TestCase):
+    def test_date_filter_picks_the_version_in_force(self):
+        docs = [
+            {"_id": "art1@v1", "title": "art1", "text": "subsidy rate 50",
+             "metadata": {"effective_from": "2020-01-01", "effective_until": "2023-01-01", "promulgated": "2019-12-01"}},
+            {"_id": "art1@v2", "title": "art1", "text": "subsidy rate 70",
+             "metadata": {"effective_from": "2023-01-01", "promulgated": "2022-06-01"}},
+            {"_id": "art2@v1", "title": "art2", "text": "contract limit",
+             "metadata": {"effective_from": "2020-01-01", "promulgated": "2019-12-01"}},
+        ]
+        queries = [{"_id": "q1", "text": "subsidy rate in 2021", "metadata": {"date": "2021-05-01", "family": "art1"}},
+                   {"_id": "q2", "text": "subsidy rate in 2024", "metadata": {"date": "2024-05-01", "family": "art1"}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "data"
+            (data / "qrels").mkdir(parents=True)
+            (data / "corpus.jsonl").write_text("".join(json.dumps(d) + "\n" for d in docs))
+            (data / "queries.jsonl").write_text("".join(json.dumps(q) + "\n" for q in queries))
+            (data / "qrels/test.tsv").write_text("query-id\tcorpus-id\tscore\nq1\tart1@v1\t1\nq2\tart1@v2\t1\n")
+            results = retrieval_eval.main(["--data", str(data), "--output", str(Path(tmp) / "out"), "--methods",
+                                           "bm25", "bge-m3", "--date-filter"], embed=stub_embed)
+            self.assertEqual(results["bge-m3"]["success@1"], .5)  # the two versions tie; id order decides
+            self.assertEqual(results["bge-m3+date"]["success@1"], 1.)
+            self.assertEqual(results["bm25+date"]["success@1"], 1.)
+            self.assertEqual(results["bge-m3+date"]["families"], 1)
+            run = json.loads((Path(tmp) / "out/bge-m3+date/run.json").read_text())
+            self.assertNotIn("art1@v2", run["q1"])  # not yet in force on 2021-05-01
+
+
+if __name__ == "__main__":
+    unittest.main()

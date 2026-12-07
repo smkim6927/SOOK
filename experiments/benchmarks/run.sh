@@ -3,6 +3,9 @@
 # Run it inside tmux; every stage shows a progress bar with the time left for that stage.
 #   sh experiments/benchmarks/run.sh 2>&1 | tee experiments/benchmarks/run-Qwen3-8B.log
 #   MODEL=Qwen/Qwen3-1.7B DATASETS="memconflict atoke" EXTRA="--max-cases 10" sh experiments/benchmarks/run.sh
+#   BUDGET=6000 sh experiments/benchmarks/run.sh     # equal prompt budget for every method (separate run folder)
+# Scoring is deterministic (match / exact / token F1). JUDGE=<model> adds auxiliary LLM verdicts,
+# kept apart from the predictions and never used for conclusions.
 # W&B (project SOOK, group bench-<model>) gets aggregates only: scores, timings, GPU use. Turn it
 # off with WANDB_MODE=disabled. Console capture is off so that no benchmark text is uploaded.
 # Writes experiments/benchmarks/results-<model>.md (aggregates only; safe to commit) and
@@ -14,15 +17,19 @@ py=${PYTHON:-./.venv-bench/bin/python}
 export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 datasets=${DATASETS:-"memconflict longmemeval memoryagentbench minteval atoke"}
 model=${MODEL:-Qwen/Qwen3-8B}
-judge=${JUDGE:-Qwen/Qwen3-8B}
+judge=${JUDGE:-}
 tag=$(basename "$model")
+if [ -n "${BUDGET:-}" ]; then
+    EXTRA="${EXTRA:-} --budget $BUDGET"
+    tag="$tag-budget$BUDGET"
+fi
 out=${RUN_DIR:-experiments/runs}/bench/$tag
 log=experiments/benchmarks/errors-$tag.txt
 mkdir -p "$out"
 : > "$log"
 started=$(date +%s)
 n=0
-total=$(( $(echo $datasets | wc -w) * 2 + 3 ))
+total=$(( $(echo $datasets | wc -w) * 2 + 3 + $([ -n "$judge" ] && echo 1 || echo 0) ))
 step() {
     n=$((n + 1))
     echo "== [$n/$total] $(date +%H:%M), $(( ($(date +%s) - started) / 60 )) min so far: $*"
@@ -56,11 +63,16 @@ for dataset in $datasets; do
         { echo "== $dataset failed; first raw rows:"; "$py" -m evaluation.bench_qa inspect --dataset "$dataset"; } >> "$log" 2>&1 || true
     fi
 done
-step "judge with $judge"
-"$py" -m evaluation.bench_qa judge --runs "$out" --model "$judge" --max-model-len 8192
+step "deterministic scoring"
+"$py" -m evaluation.bench_qa score --runs "$out"
+if [ -n "$judge" ]; then
+    step "auxiliary judge $judge"
+    "$py" -m evaluation.bench_qa judge --runs "$out" --model "$judge" --max-model-len 8192
+fi
 step "summary"
 "$py" -m evaluation.bench_qa summary --runs "$out" > "experiments/benchmarks/results-$tag.md"
 cat "$log" >> "experiments/benchmarks/results-$tag.md"
-(cd "$out/.." && find "$tag" -name predictions.jsonl -o -name metrics.json -o -name config.json | \
+(cd "$out/.." && find "$tag" -name predictions.jsonl -o -name 'metrics*.json' -o -name config.json \
+    -o -name settings.json -o -name 'judge-*.jsonl' | \
     tar czf "$OLDPWD/experiments/benchmarks/bench-$tag.tar.gz" -T -)
 echo "done in $(( ($(date +%s) - started) / 60 )) min: experiments/benchmarks/results-$tag.md, experiments/benchmarks/bench-$tag.tar.gz"

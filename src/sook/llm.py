@@ -19,15 +19,20 @@ def commit(name, revision=None):
 
 
 class Embedder:
-    """Dense text vectors (unit length, as a float32 tensor) from the [CLS] state, as BGE-M3's dense
-    retrieval does. Texts longer than `max_length` tokens are cut at the end."""
+    """Dense text vectors (unit length, as a float32 tensor). Pooling is the [CLS] state (BGE-M3's
+    dense retrieval) or the last token (decoder embedders such as Qwen3-Embedding, whose model card
+    pools the last token with left padding and puts an instruction before queries only — callers
+    add that prefix). Texts longer than `max_length` tokens are cut at the end."""
 
-    def __init__(self, model="BAAI/bge-m3", revision=None, batch_size=32, max_length=2048, device="cuda"):
+    def __init__(self, model="BAAI/bge-m3", revision=None, batch_size=32, max_length=2048, device="cuda",
+                 pooling="cls"):
         import torch
         from transformers import AutoModel, AutoTokenizer
         if device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError(f"torch {torch.__version__} (CUDA build {torch.version.cuda}) sees no GPU")
-        self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision)
+        self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision,
+                                                       **({"padding_side": "left"} if pooling == "last" else {}))
+        self.pooling = pooling
         dtype = torch.float16 if device == "cuda" else torch.float32
         self.model = AutoModel.from_pretrained(model, revision=revision, dtype=dtype).to(device).eval()
         self.batch_size, self.max_length, self.device = batch_size, max_length, device
@@ -42,7 +47,14 @@ class Embedder:
                 ids = order[start:start + self.batch_size]
                 batch = self.tokenizer([texts[i] for i in ids], padding=True, truncation=True,
                                        max_length=self.max_length, return_tensors="pt").to(self.device)
-                vectors = self.model(**batch).last_hidden_state[:, 0].float()
+                states = self.model(**batch).last_hidden_state
+                if self.pooling == "cls":
+                    vectors = states[:, 0].float()
+                else:  # last real token, wherever padding went
+                    last = batch["attention_mask"].sum(1) - 1
+                    if self.tokenizer.padding_side == "left":
+                        last = torch.full_like(last, states.shape[1] - 1)
+                    vectors = states[torch.arange(states.shape[0], device=states.device), last].float()
                 for i, v in zip(ids, torch.nn.functional.normalize(vectors, dim=-1).cpu(), strict=True):
                     out[i] = v
                 if bar is not None:
