@@ -1,0 +1,79 @@
+# 공개 벤치마크 QA 실험
+
+**목적.** 합성 TimelineGen 결과는 통제 점검일 뿐이다. 생성기가 정답과 문장을 함께 만들기 때문이다. 방법의 효과는 공개 벤치마크 결과로 판단한다. 이 실험은 같은 LLM으로 다섯 가지 방법을 돌려, 기억을 어떻게 저장하느냐가 결과를 바꾸는지 공개 데이터에서 잰다.
+
+## 데이터 (고정 revision, `configs/sources.lock.json`)
+
+| 데이터 | 사례(군집 단위) | 문맥 항목 | 질문 | 우리 주장과의 관계 | 기본 표본 |
+|---|---|---|---|---|---|
+| MemConflict | persona | 날짜 붙은 대화 세션(persona당 약 53개, 약 25만 토큰) | 그 세션까지만 보이는 질문. 유형은 dynamic(상태 변화) / static(나중의 거짓 정보) / conditional(조건부 값) | 갱신, 권위, 조건. 질문마다 볼 수 있는 범위가 정해진 as-known 구조 | 30 persona × 유형 층화 15문항 |
+| LongMemEval-S | 질문 1개의 haystack | 날짜 붙은 세션 약 50개 | knowledge-update, temporal-reasoning, multi-session, single-session-*, abstention | 갱신, 시간 추론 | 유형 층화 120문항 |
+| MemoryAgentBench Conflict Resolution | 문맥 1개 | 번호 붙은 사실(번호가 클수록 최신) | sh / mh 100문항씩 | 최신 우선 해소 | 6k·32k 문맥 4개(400문항) |
+| MINTEval | 사례 | 시각 또는 순서가 있는 사건 | simple, counting, history(n번 전 값), ordering, multi-hop | 과거 값 회상(E2 성격) | 60 사례 × 층화 10문항, 항목 4,000자 제한 |
+| AToKe (재구성) | 편집 체인 | 기간이 적힌 진술(옛 값 → 새 값) | 새 기간 / 옛 기간 값 | 여러 번 갱신된 뒤의 과거 기간 질문 | SE+ME 300 체인 |
+
+- **AToKe 재구성.** AToKe는 원래 지식 편집 벤치마크이다. 여기서는 편집 체인을 문맥 진술로 바꿔 넣는다. 그래서 가중치 편집이 아니라 "기간이 적힌 갱신을 읽고 과거를 회상하는가"를 잰다. 다중 편집 체인에서는 행 단위 별칭이 체인 전체 이름을 섞고 있어서 쓰지 않는다.
+- **제외한 것.** TimeConflict는 구조화 필드 연결 점검이라 여기서 뺐다(`scripts/evaluate_external.sh`).
+- **라이선스.** 일부 데이터는 비상업·평가 전용이다. 학습에는 쓰지 않는다. 예측 파일에는 원문 질문과 정답이 들어 있으므로 공개 저장소에 올리지 않는다.
+
+## 방법 (모두 같은 LLM, 같은 답변 지시문)
+
+| 방법 | LLM이 받는 기억 |
+|---|---|
+| `full` | 보이는 문맥 중 최신 항목부터 28k 토큰까지 |
+| `rag` | 보이는 문맥을 약 400토큰 조각으로 나눈 뒤 BM25 상위 조각을 6k 토큰까지 |
+| `mem_latest` | 추출한 사실 중 (주체, 속성)마다 최신 하나. 파괴적 갱신(Mem0식) |
+| `mem_append` | 추출한 사실 전부. 날짜나 대체 표시는 없음 |
+| `mem_bitemporal` (우리) | 추출한 사실 전부 + 도착일, 세계에서 성립하는 기간, 조건, "어느 사실이 대체했는가" |
+
+- 기억 3종은 같은 추출 결과를 쓰고 저장 방식만 다르다. 각 문맥 항목을 도착일과 함께 한 번 읽어 JSON 사실 목록을 만든다.
+  - `mem_latest`와 `mem_bitemporal`을 비교하면 대체된 사실을 보존하는 효과를 본다.
+  - `mem_append`와 `mem_bitemporal`을 비교하면 시간 필드의 효과를 본다.
+- 사실이 12k 토큰을 넘으면, (주체, 속성) 묶음 단위로 BM25 관련도 순으로 고른다. 그래서 한 사실의 이력은 함께 남는다.
+
+## 채점과 통계
+
+- **judge:** LLM이 기준 답과 같은지 yes/no로 판정한다. 기본 judge는 Qwen3-8B로 답변 모델과 같아 자기 판정 편향이 있다. `JUDGE=Qwen/Qwen3-14B`로 바꿀 수 있다.
+- **match:** 기준 답 문자열이 답 안에 있는지 본다. MemoryAgentBench, MINTEval, AToKe처럼 답이 짧은 데이터에서만 의미가 있다.
+- **구간과 비교:** 사례(persona, haystack, 문맥, 체인) 단위로 본다.
+  - 95% 구간은 사례를 다시 뽑는 bootstrap이다.
+  - 방법 간 비교는 사례별 정확도 차이에 sign-flip 검정을 한다(`evaluation/compare.py`와 같은 형식).
+
+## 미리 정한 가설 (결과를 보기 전에 기록, 2026-12-07)
+
+| | 가설 | 볼 곳 | 기각 조건 |
+|---|---|---|---|
+| H1 | 과거를 묻는 질문에서 `mem_bitemporal` > `mem_latest` | AToKe historical, MINTEval history, MemConflict dynamic("어떻게 바뀌었나"), LongMemEval temporal-reasoning | 사례 단위 차이 ≤ 0 이거나 p ≥ 0.05 |
+| H2 | 현재 상태를 묻는 질문에서 `mem_bitemporal` ≈ `mem_latest` | AToKe updated, MemoryAgentBench CR, LongMemEval knowledge-update | `mem_bitemporal`이 5%p 넘게 낮음 |
+| H3 | 시간 필드가 도움이 된다: `mem_bitemporal` > `mem_append` | 시간 추론, history, AToKe historical | 차이 ≤ 0 |
+| H4 | 문맥이 창보다 긴 데이터(MemConflict, LongMemEval)에서 기억 방법 > `full` | 두 데이터 전체 | `full`이 같거나 높음 |
+| H5 | static 충돌은 저장 방식만으로는 풀리지 않는다(권위 필드가 필요). 기억 3종 사이 차이가 작다 | MemConflict static | `mem_bitemporal`이 static에서 크게 앞섬(H5 기각이 곧 좋은 소식) |
+
+## 실행 (A100 40GB 환경)
+
+```sh
+# vLLM 권장 (HF transformers 백엔드도 되지만 몇 배 느림). 별도 venv 권장:
+python -m venv .venv-vllm && .venv-vllm/bin/pip install vllm rank-bm25==0.2.2 pyarrow==22.0.0 ijson==3.4.0.post0 tqdm
+PYTHON=.venv-vllm/bin/python sh experiments/benchmarks/run.sh                      # Qwen3-8B, 다섯 데이터
+PYTHON=.venv-vllm/bin/python MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
+# 빨리 점검: EXTRA="--max-cases 5 --per-case 5" DATASETS="memconflict atoke"
+```
+
+**단계:** 데이터 받기(체크섬 확인) → 데이터별 답변(실패해도 다음 데이터로 진행) → judge → 요약.
+
+**소요 시간(추정, 재지 않음):**
+- vLLM: Qwen3-8B로 다섯 데이터에 몇 시간. 대부분은 MemConflict와 LongMemEval의 사실 추출(세션 수천 개)이다.
+- HF 백엔드: `EXTRA`로 표본을 줄인다.
+
+## 가져올 것
+
+1. `experiments/benchmarks/results-<model>.md`: 집계와 사례 단위 비교만 들어 있다. 이 브랜치에 커밋한다.
+2. `experiments/benchmarks/bench-<model>.tar.gz`: 문항별 예측, metrics, config이다. 원문이 들어 있으므로 커밋하지 말고 이 대화에 올린다.
+3. 어떤 데이터가 실패했다면 `results-<model>.md` 끝에 원본 첫 행 구조가 붙는다. 그것으로 로더를 고친다.
+
+## 알려진 한계
+
+- **추출 지시문이 범용이다.** 데이터별로 조정하지 않았다. 추출 품질이 기억 3종 모두의 상한이다.
+- **`full`의 잘림.** 창(28k 토큰)을 넘는 문맥은 앞부분이 잘린다. 이것이 긴 문맥 방법의 실제 조건이다.
+- **judge 편향.** 같은 계열 모델이 판정한다. 결론에 쓸 때는 judge를 바꾸거나 표본을 사람이 검수한다.
+- **규칙 Resolver는 아직 붙이지 않았다.** `mem_bitemporal`은 시간 정보를 붙인 사실 목록을 LLM에 준다. 자유 질문을 (주체, 속성, 날짜) 질의로 바꿔 규칙으로 고르는 단계는 결과를 본 뒤 결정한다.

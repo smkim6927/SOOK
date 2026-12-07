@@ -1,5 +1,7 @@
 # 제안 방법의 한계와 발전 방향 (2026-12-07 갱신)
 
+> **읽는 법 (2026-12-07).** 이 문서의 **[측정]** 수치는 모두 합성 데이터 TimelineGen에서 나왔다. 생성기가 정답과 문장을 함께 만들므로, 이 수치는 도구와 지표가 의도대로 동작하는지 보는 통제 점검이다. 방법의 효과를 판단하는 근거가 아니다. 판단은 공개 벤치마크 결과([experiments/benchmarks.md](../experiments/benchmarks.md))로 한다.
+
 **대상:** 지금 제안하는 방법은 다음 흐름이다.
 1. 판독기(프롬프트 또는 학습)가 글에서 효력일·종료일·조건·정정 대상·상태·기준 사건을 읽는다.
 2. 이를 비파괴 이중 시간 저장소에 넣는다.
@@ -156,10 +158,10 @@
 
 ## 6. 일정 (A100 40GB 사용 가능, 12/7부터)
 
-1. **12/7–12/8 판정 실행.** 다른 SOOK 환경에서 `sh experiments/nl/run.sh gpu`를 돌린다. 내용은 다음과 같다.
-   - Qwen3-1.7B·8B 판독기를 0-shot과 4-shot으로 unseen·discourse-unseen 분할에 적용한다.
-   - 종단 SFT를 3 seed 돌린다.
-   - 결과는 `experiments/nl/results.md`에 모인다.
+1. **12/7–12/9 판정 실행 (공개 벤치마크).** 다른 SOOK 환경에서 `sh experiments/benchmarks/run.sh`를 돌린다.
+   - MemConflict, LongMemEval-S, MemoryAgentBench CR, MINTEval, AToKe에서 `full`, `rag`, `mem_latest`, `mem_append`, `mem_bitemporal`을 Qwen3-8B로 비교한다. 이어서 1.7B로도 돌린다.
+   - 미리 정한 가설 H1–H5([experiments/benchmarks.md](../experiments/benchmarks.md))로 판정한다.
+   - 합성 GPU 단계(`experiments/nl/run.sh gpu`)는 보조로만 쓴다.
 2. **판정**
    - **판독이 쉬운 경우.** 8B 4-shot이 discourse-unseen에서 필드 완전 일치 ≥ 0.95이고 E2·E4가 오라클의 2%p 이내이면 해당한다. 그때는 논문 축을 C·E·F(구조와 오류 내성, 진단)로 두고, 판독 난이도는 실문장 세트(A)에서만 주장한다.
    - **판독이 어려운 경우.** 1.7B가 8B보다 크게 낮으면 학습 판독기(LoRA로 필드 JSON 학습)를 B에 넣는다. 그다음 프롬프트 1.7B, 프롬프트 8B, 종단 SFT와 비교한다.

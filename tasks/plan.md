@@ -60,8 +60,10 @@
 - [x] Task 6: 사용자 브랜치 현상 통합 (`8768aae` 병합, `7777ed6` 이식)
 - [x] Task 5 일부: v2 데이터 150 + 20 family (현상 할당량은 남음)
 
-### Gate R1 (12/8)
-- [ ] A100 환경에서 `sh experiments/nl/run.sh gpu` 실행 (Qwen3-1.7B·8B 판독기 0/4-shot, 종단 SFT 3 seed). 결과는 `experiments/nl/results.md`에 모인다
+### Gate R1 (12/9): 공개 벤치마크로 판정
+- [ ] A100 환경에서 `sh experiments/benchmarks/run.sh` 실행. 공개 벤치마크 5종에서 기억 저장 방식 5종을 비교한다(Qwen3-8B, 이어서 1.7B). `results-<model>.md`를 커밋하고, 예측 tar.gz는 대화로 받는다
+- [ ] 미리 정한 가설 H1–H5([experiments/benchmarks.md](../experiments/benchmarks.md))로 판정한다. 합성 TimelineGen 결과는 통제 점검으로만 쓴다
+- [ ] (보조) `sh experiments/nl/run.sh gpu`
 - [ ] 아래 반증 기준으로 판정하고 사람이 검토
 
 ### Phase 2 — 12/8–12/16

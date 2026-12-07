@@ -86,5 +86,6 @@ sh experiments/stories/run.sh cpu
 - [점검 실행 기록: 재현, ablation, 템플릿 밖 평가](experiments/audit.md)
 - [이야기 다양화와 보류·조건부 질의 학습](experiments/stories.md)
 - [공지 문장으로 필드를 숨긴 평가 (TimelineGen-NL)](experiments/nl.md)
+- [공개 벤치마크 QA 실험 (판정 근거)](experiments/benchmarks.md)
 - [제안 방법의 한계와 발전 방향](docs/limitations.md)
 - [다음 단계 계획](tasks/plan.md)

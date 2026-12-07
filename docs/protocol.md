@@ -42,6 +42,10 @@ TimelineGen에는 두 가지 생성 방식이 있다. 기본(고정 이야기)�
 
 `benchmarks/timelinegen/narrate.py`는 기록을 공지 문장으로 바꾸고 구조화 필드를 숨긴다. 선택기는 기록 ID, 게시일, 문장만 받으며, `-nl` 데이터에서 필드를 읽는 방법은 runner가 거부한다(구조 오라클 `temporal_resolver` 제외). 문장에는 값, 게시일 기준 효력일, 마지막 날, 조건, 정정 대상이 모두 들어가고, 두 문형집(`seen`, `unseen`)은 서로 겹치지 않는다. `-discourse` 사본은 정정을 이전 공지에 기대어 적는다(시작일을 N일 옮기기, 바꾸는 값만 말하기). 기록의 `status`가 draft이면 저장은 하되 효력이 없고, `anchor`가 있으면 그 사건의 기록이 마감 전에 알려졌을 때만 시작일이 정해진다(`followup`, `linked` 이야기, 짝 세계는 `contrast` 단위). 생성할 때 모든 공지를 `parse`·`compose`로 다시 읽어 필드와 링크가 그대로 나오지 않으면 멈춘다. 규칙 기준선은 템플릿을 모르는 일반 판독기 `nl_generic`이고, 프롬프트 LLM 판독기는 `baselines/llm_reader.py`이다. `paired_sft`는 `-nl` 데이터에서 기록 표 대신 게시일과 문장, 그리고 Resolver 규칙 설명을 보여 주며, 학습과 평가는 같은 입력 형식이어야 한다. `evaluation/noise.py`는 구조화 기록에 판독 오류(효력일 이동, 링크·마지막 날 누락)를 주입해 저장소별 내성을 잰다. [실행 결과](../experiments/nl.md), [한계와 발전 방향](limitations.md)
 
+## 공개 벤치마크 QA
+
+방법의 효과는 공개 벤치마크로 판단한다. TimelineGen은 통제 점검용이다. `evaluation/bench_qa.py`는 MemConflict, LongMemEval-S, MemoryAgentBench Conflict Resolution, MINTEval, AToKe(문맥형으로 재구성)를 사례·날짜 붙은 문맥 항목·질문으로 읽는다(`benchmarks/qa.py`). 같은 LLM으로 `full`, `rag`, `mem_latest`, `mem_append`, `mem_bitemporal`을 비교한다. 기억 3종은 같은 사실 추출을 쓰고 저장 방식만 다르다. 채점은 LLM judge와 문자열 일치로 하고, 구간과 검정은 사례 단위로 한다. [실험 설계와 실행](../experiments/benchmarks.md)
+
 ## 후속 실험
 
 이번 단계는 구조화된 시각·정정 링크가 주어졌을 때의 비교 기준을 마련한다. 자연어에서 효력일을 추출하는 모델, contrastive/switching loss, TransMem 서비스 비교, GRPO는 후속 실험이다. 고정 이야기 분할은 family를 격리하되 모든 split에서 같은 생성 템플릿을 사용한다. `--stories` 분할은 날짜 간격과 이야기 유형을 바꾸지만, 기록은 여전히 구조화된 필드로 주어진다. 자유로운 문장 해석은 별도 평가가 필요하다.
