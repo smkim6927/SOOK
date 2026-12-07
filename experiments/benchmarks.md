@@ -65,7 +65,7 @@ MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
 - 이미지의 Python이 3.11.0rc1이라 torch.compile 가져오기에서 오류가 났다.
 - `pip install vllm`이 CUDA 13용 torch(+cu130)를 받았는데, 드라이버 575(CUDA 12.9까지 지원)와 맞지 않았다.
 
-`setup_env.sh`는 uv로 정식 Python을 받고, `--torch-backend=auto`로 드라이버에 맞는 torch를 고른다. `run.sh`는 GPU가 보이지 않으면 데이터별로 실패를 반복하지 않고 바로 멈춘다.
+`setup_env.sh`는 uv로 정식 Python을 받고, vLLM GitHub 릴리스의 CUDA 12 휠(+cu129, 없으면 +cu128)과 그에 맞는 torch를 설치한다. 12/7 환경에서는 vLLM 0.32.0이 설치되어 동작했다. `run.sh`는 GPU가 보이지 않으면 데이터별로 실패를 반복하지 않고 바로 멈춘다.
 
 **단계:** 데이터 받기(체크섬 확인) → 데이터별 dense 검색 점수(`retrieve`) → 데이터별 답변(실패해도 다음 데이터로 진행) → judge → 요약. 이미 끝난 방법은 다시 계산하지 않는다. 그래서 새 방법을 추가한 뒤 `run.sh`를 다시 돌리면 새 방법만 계산한다.
 
