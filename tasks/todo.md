@@ -1,5 +1,7 @@
 # 작업 목록 (계획: [plan.md](plan.md))
 
+> 2026-12-08: 현재 작업은 [plan.md](plan.md) 맨 위의 CTD 계획을 따른다. 아래는 이전 방향(필드를 숨긴 시간 기억)의 작업 기록이다.
+
 검증 명령(모든 작업 공통): `PYTHONPATH=src:. .venv/bin/python -m unittest discover -s tests` (torch 테스트는 sft extra가 있는 환경에서).
 
 ## Task 1: 결정 요소 라벨 — 완료 (`f69e1f5`)

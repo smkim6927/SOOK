@@ -1,3 +1,50 @@
+# 구현 계획: Compositional Temporal Dependency (CTD) — 2026-12-08 주제 수정
+
+> 이 절이 현재 계획이다. 아래 "필드를 숨긴 시간 기억 평가…"(12/5–12/7)는 이전 방향이며 기록으로 남긴다. 그 Phase 2–3의 미완료 작업은 CTD 관문 결과에 따라 다시 고른다.
+> 브랜치 `ctd-eval`에서 진행하고, 결과를 본 뒤 main에 머지한다. 평가 틀은 [docs/ctd_framework.md](../docs/ctd_framework.md)에 있다.
+
+## 개요
+여러 사건 시점과 여러 규정 버전이 함께 작용할 때, 적용할 버전 조합과 판단을 정하는 문제를 다룬다. LLM judge와 사람 평가는 쓸 수 없어서 모든 지표가 결정론적이다.
+- 공개 벤치마크: FiscalQA Pro, TEMPO, TGQA, CoTempQA로 개별 능력을 본다.
+- SOOK-JTD (합성, 진단): 공동 적용과 정정 전파를 본다.
+- SOOK-KR (실제 법령 버전, 규칙으로 정한 정답): 공동 적용과 정정 전파를 본다.
+
+## 작업
+
+### Phase 0 — 자원과 평가기 (12/7–12/9)
+- [x] 결정론적 QA 채점, causal extraction, 설정 hash, 동일 예산 (`3991b01`)
+- [x] 검색 지표와 기준선 실행기: BM25, BGE-M3, Qwen3-Embedding, 날짜 필터 (`3991b01`)
+- [x] FiscalQA Pro (lock 고정), TEMPO 변환기, TGQA·CoTempQA 실행기 (`aff410e`)
+- [ ] SOOK-KR v1: legalize-kr 조문 버전, T1–T4, BEIR 형식
+- [ ] SOOK-JTD v1: L1–L6, 요인 sweep, held-out 조합, 지표, 규칙 기준선
+- [ ] 공개 벤치마크·기준선 검증 보고서 (12/8)
+
+### Phase 1 — 진단과 관문 G1 (12/9–12/12)
+- [ ] A100: TEMPO, FiscalQA, SOOK-KR 검색형에서 BM25, BGE-M3, Qwen3-Emb 0.6B·4B를 날짜 필터 유무로 실행
+- [ ] A100: Qwen3-8B로 TGQA, CoTempQA, SOOK-JTD, SOOK-KR을 직접 답변·CoT로 실행 (T0, T1)
+- [ ] 기호 파이프라인 기준선: LLM 추출 → 규칙 Resolver (T3)
+- [ ] 차수 k별 결합 정확도와 Π p_i 비교 → G1 판정
+
+### Phase 2 — 방법 (G1 통과 시, 12/12–12/22)
+- [ ] 시간 역할 인코더와 상호작용 변형(MLP, bilinear, attention, 저랭크 고차) — 매개변수 맞춤, 3 seed
+- [ ] 공동 버전 손실 → 반사실 손실 → 보정 손실을 하나씩 추가
+- [ ] G2 판정 (held-out 조합)
+
+### Phase 3 — 외부 검증과 집필 (12/23–1/4)
+- [ ] G3: FiscalQA, TEMPO, SOOK-KR, 가능하면 LexTemporis
+- [ ] G4 (보정), ablation, 12/27 동결, ARR 익명 사본
+
+## 위험
+| 위험 | 영향 | 대응 |
+|---|---|---|
+| LexTemporis(2611.24055)가 (1)–(3)을 이미 다룸 | 높음 | 신규성은 (4) 정정 전파를 같은 사례에 묶는 것과 요인 분리 진단으로 좁힌다 |
+| 날짜 필터·규칙이 대부분을 푼다(FiscalQA BM25+날짜 0.79) | 높음 | 학습 필요성은 기준 시점 결정, 공동 적용, 자연어 판독에서만 주장한다. G1이 실패하면 benchmark + analysis 논문으로 간다 |
+| 고차 상호작용이 CP 분해(HOFM, TNTComplEx)와 같은 형태 | 중간 | 구조를 새롭다고 하지 않고, 경험적 발견으로만 주장한다 |
+| 4주 일정 | 높음 | 데이터와 진단을 먼저 확보하고, 방법은 관문 뒤에 붙인다 |
+
+
+---
+
 # 구현 계획: 필드를 숨긴 시간 기억 평가와 판독 오류에 강한 이중 시간 기억 (2026-12-05 → 2027-01-04, 12-07 갱신)
 
 **근거 문서**
