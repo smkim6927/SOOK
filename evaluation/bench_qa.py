@@ -22,10 +22,12 @@ import json
 from pathlib import Path
 from random import Random
 import re
+import time
 
 from baselines import memory_qa as mq
 from benchmarks.qa import LOADERS, load
 from evaluation.compare import compare
+from sook.tracking import log_scores, progress, tracking
 
 JUDGE = """Decide whether a response answers a question correctly, given the reference answer.
 Say yes if the response gives the reference answer or an equivalent one; extra correct detail is fine.
@@ -88,7 +90,7 @@ def select_cases(dataset, args):
     return cases
 
 
-def extract(cases, generate, args, cache_path):
+def extract(cases, generate, args, cache_path, label="extract"):
     """Facts per case, read once per extraction unit and cached across runs."""
     cache = {}
     if cache_path.exists():
@@ -105,16 +107,15 @@ def extract(cases, generate, args, cache_path):
             plan[case.case_id].append((uid, unit))
             if uid not in cache:
                 todo.append((uid, unit, text))
-    with cache_path.open("a", encoding="utf-8") as out:
-        for start in range(0, len(todo), 256):
+    with cache_path.open("a", encoding="utf-8") as out, progress(len(todo), label, "unit") as bar:
+        for start in range(0, len(todo), 256):  # cached every 256 units, so a stopped run resumes
             batch = todo[start:start + 256]
-            for (uid, unit, _), output in zip(batch, generate([t for _, _, t in batch], args.extract_tokens),
+            for (uid, unit, _), output in zip(batch, generate([t for _, _, t in batch], args.extract_tokens, bar=bar),
                                               strict=True):
                 row = {"unit": uid, "output": output, "facts": mq.parse_facts(output, unit)}
                 cache[uid] = row
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             out.flush()
-            print(f"extracted {min(start + 256, len(todo))}/{len(todo)} units", flush=True)
     return {cid: [f for uid, _ in units for f in cache[uid]["facts"]] for cid, units in plan.items()}
 
 
@@ -140,8 +141,10 @@ def retrieve(args, embed=None, count=None):
             count = lru_cache(maxsize=500_000)(lambda t: len(tokenizer.encode(t, add_special_tokens=False)))
         pieces = {c.case_id: mq.chunks(tuple(c.items[:max(q.visible for q in c.questions)]), count, mq.CHUNK)
                   for c in cases}
-        vectors = embed([text for c in cases for _, text in pieces[c.case_id]])
-        queries = embed([q.text for c in cases for q in c.questions])
+        texts = [text for c in cases for _, text in pieces[c.case_id]]
+        with progress(len(texts) + sum(len(c.questions) for c in cases), f"{dataset} embed", "text") as bar:
+            vectors = embed(texts, bar=bar)
+            queries = embed([q.text for c in cases for q in c.questions], bar=bar)
         scores, start, n = {}, 0, 0
         for c in cases:
             block = vectors[start:start + len(pieces[c.case_id])]
@@ -158,14 +161,30 @@ def retrieve(args, embed=None, count=None):
 
 
 def answer(args, generate=None):
-    if generate is None:
-        from sook.llm import Generator
-        generate = Generator(args.model, args.revision, args.backend, args.max_model_len)
+    tag = args.output.name
     for dataset in args.dataset:
         cases = select_cases(dataset, args)
         out = args.output / dataset
         out.mkdir(parents=True, exist_ok=True)
         questions = [(c, q) for c in cases for q in c.questions]
+        dense_path = out / "dense_retrieval.json"
+        dense = json.loads(dense_path.read_text()) if dense_path.exists() else None
+        todo = []
+        for method in args.methods:
+            path = out / method / "predictions.jsonl"
+            if path.exists() and sum(1 for _ in path.open()) == len(questions):
+                continue
+            if method == "rag_dense" and not (dense and {_key(c, q) for c, q in questions} <= dense["scores"].keys()):
+                print(f"{dataset}: skipping rag_dense; run `retrieve` with the same options first", flush=True)
+                continue
+            todo.append(method)
+        print(f"{dataset}: {len(cases)} cases, {len(questions)} questions; to answer: {', '.join(todo) or 'nothing'}",
+              flush=True)
+        if not todo:
+            continue
+        if generate is None:
+            from sook.llm import Generator
+            generate = Generator(args.model, args.revision, args.backend, args.max_model_len)
         # A rerun computes only missing methods, so keep what earlier runs recorded (facts, truncation).
         previous = json.loads((out / "config.json").read_text()) if (out / "config.json").exists() else {}
         config = {**previous, "dataset": dataset, "model": args.model, "revision": args.revision,
@@ -176,48 +195,53 @@ def answer(args, generate=None):
                   "budgets": {k: getattr(args, k) for k in ("context_tokens", "rag_tokens", "memory_tokens",
                                                             "unit_tokens", "answer_tokens", "extract_tokens")},
                   "kinds": dict(sorted(_count(q.kind for _, q in questions).items()))}
-        facts = None
-        dense_path = out / "dense_retrieval.json"
-        dense = json.loads(dense_path.read_text()) if dense_path.exists() else None
         if dense:
             config["dense"] = {k: dense[k] for k in ("embedder", "commit", "chunks")}
-        for method in args.methods:
-            path = out / method / "predictions.jsonl"
-            if path.exists() and sum(1 for _ in path.open()) == len(questions):
-                continue
-            if method == "rag_dense" and not (dense and {_key(c, q) for c, q in questions} <= dense["scores"].keys()):
-                print(f"{dataset}: skipping rag_dense; run `retrieve` with the same options first", flush=True)
-                continue
-            if method in mq.MEMORIES and facts is None:
-                facts = extract(cases, generate, args, out / "extractions.jsonl")
+        with tracking(f"{tag}/{dataset}/answer", out, {**config, "methods": todo},
+                      group=f"bench-{tag}", job_type="answer") as run:
+            facts = None
+            if any(m in mq.MEMORIES for m in todo):
+                started = time.time()
+                facts = extract(cases, generate, args, out / "extractions.jsonl", f"{dataset} extract")
                 config["facts"] = sum(map(len, facts.values()))
-            prompts = []
-            for case, q in questions:
-                if method == "full":
-                    prompts.append(mq.full_context(case, q, generate.count, args.context_tokens))
-                elif method == "rag":
-                    prompts.append(mq.rag(case, q, generate.count, args.rag_tokens))
-                elif method == "rag_dense":
-                    prompts.append(mq.rag(case, q, generate.count, args.rag_tokens,
-                                          scores=dense["scores"][_key(case, q)]))
-                else:
-                    prompts.append(mq.memory_view(facts[case.case_id], case, q, method, generate.count,
-                                                  args.memory_tokens))
-            before = getattr(generate, "truncated", 0)
-            replies = generate(prompts, args.answer_tokens)
-            if not isinstance(config.get("truncated_prompts"), dict):  # older runs stored one total
-                earlier = config.pop("truncated_prompts", None)
-                config["truncated_prompts"] = {} if earlier is None else {"earlier": earlier}
-            config["truncated_prompts"][method] = getattr(generate, "truncated", 0) - before
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w", encoding="utf-8") as writer:
-                for (case, q), p, reply in zip(questions, prompts, replies, strict=True):
-                    writer.write(json.dumps({
-                        "dataset": dataset, "method": method, "family": case.case_id, "query": q.qid,
-                        "kind": q.kind, "question": q.text, "date": q.date, "gold": list(q.answers),
-                        "prediction": reply, "prompt_tokens": generate.count(p),
-                        "match": matches(reply, q.answers), "factor": None}, ensure_ascii=False) + "\n")
-            print(f"{dataset} {method}: {len(questions)} answers", flush=True)
+                if run is not None:
+                    run.log({"extract/minutes": (time.time() - started) / 60, "extract/facts": config["facts"]})
+            with progress(len(questions) * len(todo), f"{dataset} answers", "answer") as bar:
+                for method in todo:
+                    if bar is not None:
+                        bar.set_postfix(method=method)
+                    started = time.time()
+                    prompts = []
+                    for case, q in questions:
+                        if method == "full":
+                            prompts.append(mq.full_context(case, q, generate.count, args.context_tokens))
+                        elif method == "rag":
+                            prompts.append(mq.rag(case, q, generate.count, args.rag_tokens))
+                        elif method == "rag_dense":
+                            prompts.append(mq.rag(case, q, generate.count, args.rag_tokens,
+                                                  scores=dense["scores"][_key(case, q)]))
+                        else:
+                            prompts.append(mq.memory_view(facts[case.case_id], case, q, method, generate.count,
+                                                          args.memory_tokens))
+                    before = getattr(generate, "truncated", 0)
+                    replies = generate(prompts, args.answer_tokens, bar=bar)
+                    if not isinstance(config.get("truncated_prompts"), dict):  # older runs stored one total
+                        earlier = config.pop("truncated_prompts", None)
+                        config["truncated_prompts"] = {} if earlier is None else {"earlier": earlier}
+                    config["truncated_prompts"][method] = getattr(generate, "truncated", 0) - before
+                    rows = [{"dataset": dataset, "method": method, "family": case.case_id, "query": q.qid,
+                             "kind": q.kind, "question": q.text, "date": q.date, "gold": list(q.answers),
+                             "prediction": reply, "prompt_tokens": generate.count(p),
+                             "match": matches(reply, q.answers), "factor": None}
+                            for (case, q), p, reply in zip(questions, prompts, replies, strict=True)]
+                    path = out / method / "predictions.jsonl"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+                    if run is not None:  # aggregates only: no benchmark text leaves the machine
+                        run.log({f"{method}/minutes": (time.time() - started) / 60,
+                                 f"{method}/match": sum(r["match"] for r in rows) / len(rows),
+                                 f"{method}/prompt_tokens": sum(r["prompt_tokens"] for r in rows) / len(rows),
+                                 f"{method}/truncated": config["truncated_prompts"][method]})
         (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
 
@@ -254,33 +278,54 @@ def score(rows):
 
 
 def judge(args, generate=None):
+    todo = []
+    for path in sorted(args.runs.rglob("predictions.jsonl")):
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        if not ((path.parent / "metrics.json").exists() and all("judge" in r for r in rows)):
+            todo.append((path, rows))
+    if not todo:
+        print("judge: nothing to do", flush=True)
+        return
     if generate is None:
         from sook.llm import Generator
         generate = Generator(args.model, args.revision, args.backend, args.max_model_len)
-    for path in sorted(args.runs.rglob("predictions.jsonl")):
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        if (path.parent / "metrics.json").exists() and all("judge" in r for r in rows):
-            continue
-        prompts = [JUDGE.format(question=r["question"], answer=" / ".join(r["gold"]), response=r["prediction"])
-                   for r in rows]
-        for r, verdict in zip(rows, generate(prompts, 4), strict=True):
-            r["judge"] = verdict.strip().lower().startswith("yes")
-            r["evidence_correct"] = r["judge"]
-        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-        metrics = {"dataset": rows[0]["dataset"], "method": rows[0]["method"], "judge_model": args.model,
-                   "judge_commit": getattr(generate, "commit", None), **score(rows)}
-        (path.parent / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-        print(f"{path.parent}: judge {metrics['judge']['rate']:.3f}", flush=True)
+    tag = args.runs.name
+    with tracking(f"{tag}/judge", args.runs, {"judge_model": args.model, "files": len(todo)},
+                  group=f"bench-{tag}", job_type="judge") as run, \
+            progress(sum(len(rows) for _, rows in todo), "judge", "answer") as bar:
+        for path, rows in todo:
+            if bar is not None:
+                bar.set_postfix(file=f"{rows[0]['dataset']}/{rows[0]['method']}")
+            prompts = [JUDGE.format(question=r["question"], answer=" / ".join(r["gold"]), response=r["prediction"])
+                       for r in rows]
+            for r, verdict in zip(rows, generate(prompts, 4, bar=bar), strict=True):
+                r["judge"] = verdict.strip().lower().startswith("yes")
+                r["evidence_correct"] = r["judge"]
+            path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+            metrics = {"dataset": rows[0]["dataset"], "method": rows[0]["method"], "judge_model": args.model,
+                       "judge_commit": getattr(generate, "commit", None), **score(rows)}
+            (path.parent / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+            log_scores(run, f"{metrics['dataset']}/{metrics['method']}",
+                       {"judge": metrics["judge"], "match": metrics["match"]})
+
+
+COLUMNS = {
+    "results": ["dataset", "method", "judge", "judge_ci_low", "judge_ci_high", "match", "questions", "cases"],
+    "by_kind": ["dataset", "method", "kind", "n", "judge", "match"],
+    "comparisons": ["dataset", "versus", "delta", "ci_low", "ci_high", "sign_flip_p", "cases_better", "cases_worse"],
+}
 
 
 def summary(args):
+    tables = {name: [] for name in COLUMNS}
     print("# Public-benchmark results\n")
     for dataset_dir in sorted(p for p in args.runs.iterdir() if p.is_dir() and p.name in LOADERS):
+        dataset = dataset_dir.name
         config = json.loads((dataset_dir / "config.json").read_text()) if (dataset_dir / "config.json").exists() else {}
         metrics = {p.parent.name: json.loads(p.read_text()) for p in dataset_dir.glob("*/metrics.json")}
         if not metrics:
             continue
-        print(f"## {dataset_dir.name}\n")
+        print(f"## {dataset}\n")
         print(f"model {config.get('model')} ({config.get('commit')}), {config.get('cases')} cases, "
               f"{config.get('questions')} questions, sampling {json.dumps(config.get('sampling'))}, "
               f"truncated prompts {config.get('truncated_prompts')}; judge {next(iter(metrics.values()))['judge_model']}\n")
@@ -293,6 +338,9 @@ def summary(args):
             j = m["judge"]
             print(f"| {method} | {j['rate']:.3f} [{j['ci95'][0]:.3f}, {j['ci95'][1]:.3f}] | {m['match']['rate']:.3f} | "
                   + " | ".join(f"{m['by_kind'][k]['judge']:.3f}" if k in m["by_kind"] else "–" for k in kinds) + " |")
+            tables["results"].append([dataset, method, j["rate"], *j["ci95"], m["match"]["rate"],
+                                      m["questions"], m["cases"]])
+            tables["by_kind"] += [[dataset, method, k, v["n"], v["judge"], v["match"]] for k, v in m["by_kind"].items()]
         if "mem_bitemporal" in metrics:
             print("\nmem_bitemporal minus each method, judge accuracy per case (sign-flip over cases):\n")
             ours = (dataset_dir / "mem_bitemporal/predictions.jsonl", "mem_bitemporal")
@@ -301,7 +349,17 @@ def summary(args):
                     r = compare(ours, (dataset_dir / method / "predictions.jsonl", method))
                     print(f"- vs {method}: {r['delta']:+.3f} [{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}], "
                           f"p={r['sign_flip_p']:.2g}, {r['a_better']}/{r['b_better']} cases better/worse")
+                    tables["comparisons"].append([dataset, method, r["delta"], *r["ci95"], r["sign_flip_p"],
+                                                  r["a_better"], r["b_better"]])
         print()
+    tag = args.runs.name
+    # One results run per model, updated in place by later summaries (same id).
+    with tracking(f"{tag}/results", args.runs, {"runs": str(args.runs)}, group=f"bench-{tag}", job_type="results",
+                  id="results-" + re.sub(r"[^A-Za-z0-9_-]", "-", tag), resume="allow") as run:
+        if run is not None and tables["results"]:
+            import wandb
+            run.log({name: wandb.Table(columns=COLUMNS[name], data=rows) for name, rows in tables.items()})
+            run.summary.update({f"{d}/{m}/judge": rate for d, m, rate, *_ in tables["results"]})
 
 
 def shape(value, depth=0):

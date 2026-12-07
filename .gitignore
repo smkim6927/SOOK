@@ -10,3 +10,4 @@ __pycache__/
 /dist/
 .env
 /experiments/benchmarks/bench-*.tar.gz
+/experiments/benchmarks/*.log

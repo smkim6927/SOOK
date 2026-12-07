@@ -23,7 +23,9 @@ class Stub:
     def count(text):
         return len(text) // 4
 
-    def __call__(self, prompts, max_new_tokens):
+    def __call__(self, prompts, max_new_tokens, bar=None):
+        if bar is not None:
+            bar.update(len(prompts))
         out = []
         for p in prompts:
             if p.startswith("List the facts"):
@@ -40,7 +42,7 @@ class Stub:
         return out
 
 
-def embed(texts):
+def embed(texts, bar=None):
     """Stub dense embedder: word counts over a tiny vocabulary, unit length."""
     import torch
     words = ("residence", "darwin", "melbourne", "chat")

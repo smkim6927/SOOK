@@ -33,7 +33,7 @@ class Embedder:
         self.batch_size, self.max_length, self.device = batch_size, max_length, device
         self.name, self.commit = model, commit(model, revision)
 
-    def __call__(self, texts):
+    def __call__(self, texts, bar=None):
         import torch
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))  # similar lengths, little padding
         out = [None] * len(texts)
@@ -45,6 +45,8 @@ class Embedder:
                 vectors = self.model(**batch).last_hidden_state[:, 0].float()
                 for i, v in zip(ids, torch.nn.functional.normalize(vectors, dim=-1).cpu(), strict=True):
                     out[i] = v
+                if bar is not None:
+                    bar.update(len(ids))
         return torch.stack(out) if out else torch.zeros(0, self.model.config.hidden_size)
 
 
@@ -94,15 +96,21 @@ class Generator:
         return self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,
                                                   add_generation_prompt=True, enable_thinking=False)
 
-    def __call__(self, prompts, max_new_tokens):
+    def __call__(self, prompts, max_new_tokens, bar=None, chunk=512):
+        """Greedy replies; a tqdm `bar` advances by one per prompt as chunks of prompts finish."""
         texts = [self._render(p, max_new_tokens) for p in prompts]
-        if self.backend == "vllm":
-            from vllm import SamplingParams
-            outs = self.llm.generate(texts, SamplingParams(temperature=0, max_tokens=max_new_tokens), use_tqdm=False)
-            return [THINK.sub("", o.outputs[0].text).strip() for o in outs]
-        return self._hf(texts, max_new_tokens)
+        if self.backend != "vllm":
+            return self._hf(texts, max_new_tokens, bar)
+        from vllm import SamplingParams
+        params, replies = SamplingParams(temperature=0, max_tokens=max_new_tokens), []
+        for start in range(0, len(texts), chunk):  # chunks only so that progress shows; vLLM batches inside
+            outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False)
+            replies += [THINK.sub("", o.outputs[0].text).strip() for o in outs]
+            if bar is not None:
+                bar.update(len(outs))
+        return replies
 
-    def _hf(self, texts, max_new_tokens):
+    def _hf(self, texts, max_new_tokens, bar=None):
         import torch
         lengths = [len(self.tokenizer.encode(t, add_special_tokens=False)) for t in texts]
         order = sorted(range(len(texts)), key=lambda i: -lengths[i])
@@ -122,5 +130,7 @@ class Generator:
             decoded = self.tokenizer.batch_decode(out[:, batch.input_ids.shape[1]:], skip_special_tokens=True)
             for i, text in zip(batch_ids, decoded, strict=True):
                 outputs[i] = THINK.sub("", text).strip()
+            if bar is not None:
+                bar.update(len(batch_ids))
             start = end
         return outputs

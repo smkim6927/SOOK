@@ -56,10 +56,25 @@
 ```sh
 sh experiments/benchmarks/setup_env.sh                 # .venv-bench: 정식 CPython 3.11 + 드라이버에 맞는 CUDA의 vLLM
 SERVE=1 PYTHON=.venv-bench/bin/python sh experiments/benchmarks/check_env.sh
-sh experiments/benchmarks/run.sh                       # Qwen3-8B, 다섯 데이터 (기본 PYTHON=.venv-bench/bin/python)
+.venv-bench/bin/wandb login                            # 처음 한 번. 키는 ~/.netrc에 저장된다
+tmux new -s bench                                      # 이미 있으면 tmux attach -t bench
+sh experiments/benchmarks/run.sh 2>&1 | tee experiments/benchmarks/run-Qwen3-8B.log
+# Ctrl+b 후 d: 실행은 둔 채 빠져나오기. 다시 보기: tmux attach -t bench
 MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
 # 빨리 점검: EXTRA="--max-cases 3 --per-case 5" DATASETS="memconflict atoke"
 ```
+
+**진행 표시.**
+- 각 단계 앞에 `== [3/13] 15:20, 42 min so far: memconflict: answers`처럼 단계 번호, 시각, 경과 시간이 찍힌다.
+- 단계 안에서는 tqdm 막대가 그 단계의 남은 시간을 보여 준다. 막대는 dense 임베딩, 사실 추출(단위 수), 답변(질문 × 남은 방법), judge(남은 답 전체)에 각각 하나씩이다.
+- 전체 남은 시간은 계산하지 않는다. 단계마다 크기가 다르고, 뒤 데이터의 크기는 불러오기 전에는 모른다.
+
+**W&B.** 프로젝트 `SOOK`, 그룹 `bench-<model>`에 다음이 기록된다.
+- 데이터별 answer 실행: 단계별 소요 분, 방법별 match·평균 프롬프트 길이·잘린 프롬프트 수, GPU 사용량.
+- judge 실행: 데이터 × 방법별 judge·match 정확도.
+- `<model>/results` 실행: 결과표, 질문 유형별 표, `mem_bitemporal` 대 각 방법 비교표. 같은 id로 갱신된다.
+- 질문, 정답, 예측 같은 벤치마크 원문은 올리지 않는다. 콘솔 캡처도 끈다(`WANDB_CONSOLE=off`).
+- W&B 없이 돌리려면 `WANDB_MODE=disabled`를 준다. 로그인되어 있지 않으면 `run.sh`가 시작하자마자 멈추고 안내한다.
 
 첫 시도(12/7)는 두 가지 이유로 실패했다.
 - 이미지의 Python이 3.11.0rc1이라 torch.compile 가져오기에서 오류가 났다.
