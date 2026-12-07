@@ -5,6 +5,7 @@ instructions at the start and the question at the end survive; `truncated` count
 """
 from functools import lru_cache
 import re
+import sys
 
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 
@@ -16,9 +17,10 @@ class Generator:
         self.batch_tokens, self.batch_size, self.truncated = batch_tokens, batch_size, 0
         if backend == "auto":
             try:
-                import vllm  # noqa: F401
+                from vllm import LLM  # noqa: F401  (importing the package alone can succeed and LLM fail)
                 backend = "vllm"
-            except ImportError:
+            except Exception as exc:  # a broken vLLM install raises more than ImportError
+                print(f"vLLM unavailable ({type(exc).__name__}: {exc}); using transformers", file=sys.stderr)
                 backend = "hf"
         self.backend = backend
         if backend == "vllm":
@@ -32,8 +34,11 @@ class Generator:
             self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision, padding_side="left")
             if self.tokenizer.pad_token is None:
                 self.tokenizer.pad_token = self.tokenizer.eos_token
+            if device is None and not torch.cuda.is_available():
+                raise RuntimeError(f"torch {torch.__version__} (CUDA build {torch.version.cuda}) sees no GPU; "
+                                   "check the driver against the CUDA build, or pass device='cpu' on purpose")
             self.model = AutoModelForCausalLM.from_pretrained(model, revision=revision, dtype=torch.bfloat16)
-            self.model.to(device or ("cuda" if torch.cuda.is_available() else "cpu")).eval()
+            self.model.to(device or "cuda").eval()
         self.commit = self._commit()
 
     def _commit(self):

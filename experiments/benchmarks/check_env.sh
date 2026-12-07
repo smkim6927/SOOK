@@ -42,6 +42,19 @@ for mod in torch transformers vllm openai mem0 graphiti_core neo4j; do
         say "OK  python module: $mod $("$py" -c "import $mod; print(getattr($mod, '__version__', ''))" 2>/dev/null)"
     else say "NO  python module: $mod (pip install needed)"; fi
 done
+# Things that broke the first run: a release-candidate Python, and a torch CUDA build newer
+# than the driver supports (driver 575 = CUDA 12.9; torch +cu130 needs driver 580+).
+"$py" -c 'import sys; sys.exit(0 if sys.version_info.releaselevel == "final" else 1)' \
+    && say "OK  python release: final" || say "NO  python release: $("$py" -V 2>&1) is a pre-release (torch.compile breaks)"
+cuda=$("$py" -c 'import torch; print(torch.version.cuda, torch.cuda.is_available())' 2>/dev/null)
+case $cuda in *True) say "OK  torch sees the GPU: CUDA build $cuda";; *) say "NO  torch sees no GPU: CUDA build ${cuda:-?}";; esac
+if "$py" -c 'from vllm import LLM' >/dev/null 2>/tmp/vllm-import.log; then say "OK  vllm import: from vllm import LLM"
+else say "NO  vllm import: $(tail -1 /tmp/vllm-import.log)"; fi
+"$py" -c 'import kuzu' >/dev/null 2>&1 && say "OK  python module: kuzu (embedded graph DB, no server)" \
+    || say "NO  python module: kuzu (pip install kuzu; embedded alternative to Neo4j for Graphiti)"
+java_major=$(java -version 2>&1 | sed -n 's/.*version "\(1\.\)\{0,1\}\([0-9]*\).*/\2/p' | head -1)
+[ "${java_major:-0}" -ge 17 ] 2>/dev/null && say "OK  java >= 17 for Neo4j 5" \
+    || say "NO  java ${java_major:-none} < 17: Neo4j 5 needs a user-space JDK 21 (no root needed)"
 # 5. Disk and ports
 say "OK  disk free here: $(df -h . | awk 'NR==2 {print $4}')"
 for port in 8000 7474 7687; do
@@ -64,7 +77,10 @@ if [ "${SERVE:-0}" = 1 ]; then
             reply=$(curl -s -m 60 http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
                 -d "{\"model\": \"$model\", \"messages\": [{\"role\": \"user\", \"content\": \"Say OK.\"}], \"max_tokens\": 5}")
             say "OK  vllm openai server: $model answered: $(echo "$reply" | head -c 200)"
-        else say "NO  vllm openai server: not up after 5 min (see /tmp/vllm-check.log)"; fi
+        else
+            say "NO  vllm openai server: not up after 5 min; last lines of /tmp/vllm-check.log:"
+            tail -15 /tmp/vllm-check.log | tee -a "$out"
+        fi
         kill $pid 2>/dev/null; wait $pid 2>/dev/null
     else say "NO  vllm openai server: vllm not installed for $py"; fi
 else

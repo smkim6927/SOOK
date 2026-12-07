@@ -52,12 +52,18 @@
 ## 실행 (A100 40GB 환경)
 
 ```sh
-# vLLM 권장 (HF transformers 백엔드도 되지만 몇 배 느림). 별도 venv 권장:
-python -m venv .venv-vllm && .venv-vllm/bin/pip install vllm rank-bm25==0.2.2 pyarrow==22.0.0 ijson==3.4.0.post0 tqdm
-PYTHON=.venv-vllm/bin/python sh experiments/benchmarks/run.sh                      # Qwen3-8B, 다섯 데이터
-PYTHON=.venv-vllm/bin/python MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
-# 빨리 점검: EXTRA="--max-cases 5 --per-case 5" DATASETS="memconflict atoke"
+sh experiments/benchmarks/setup_env.sh                 # .venv-bench: 정식 CPython 3.11 + 드라이버에 맞는 CUDA의 vLLM
+SERVE=1 PYTHON=.venv-bench/bin/python sh experiments/benchmarks/check_env.sh
+sh experiments/benchmarks/run.sh                       # Qwen3-8B, 다섯 데이터 (기본 PYTHON=.venv-bench/bin/python)
+MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
+# 빨리 점검: EXTRA="--max-cases 3 --per-case 5" DATASETS="memconflict atoke"
 ```
+
+첫 시도(12/7)는 두 가지 이유로 실패했다.
+- 이미지의 Python이 3.11.0rc1이라 torch.compile 가져오기에서 오류가 났다.
+- `pip install vllm`이 CUDA 13용 torch(+cu130)를 받았는데, 드라이버 575(CUDA 12.9까지 지원)와 맞지 않았다.
+
+`setup_env.sh`는 uv로 정식 Python을 받고, `--torch-backend=auto`로 드라이버에 맞는 torch를 고른다. `run.sh`는 GPU가 보이지 않으면 데이터별로 실패를 반복하지 않고 바로 멈춘다.
 
 **단계:** 데이터 받기(체크섬 확인) → 데이터별 답변(실패해도 다음 데이터로 진행) → judge → 요약.
 

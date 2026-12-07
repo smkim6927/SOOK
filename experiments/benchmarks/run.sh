@@ -7,7 +7,7 @@
 # chat, do not commit it to the public repository).
 set -eu
 cd "$(dirname "$0")/../.."
-py=${PYTHON:-./.venv/bin/python}
+py=${PYTHON:-./.venv-bench/bin/python}
 export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 datasets=${DATASETS:-"memconflict longmemeval memoryagentbench minteval atoke"}
 model=${MODEL:-Qwen/Qwen3-8B}
@@ -17,6 +17,9 @@ out=${RUN_DIR:-experiments/runs}/bench/$tag
 log=experiments/benchmarks/errors-$tag.txt
 mkdir -p "$out"
 : > "$log"
+# Stop early when the GPU stack is broken instead of failing once per dataset.
+"$py" -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else
+'torch %s (CUDA %s) sees no GPU: run sh experiments/benchmarks/setup_env.sh' % (torch.__version__, torch.version.cuda))"
 # shellcheck disable=SC2086
 "$py" scripts/fetch_external.py --datasets $datasets
 for dataset in $datasets; do
