@@ -19,5 +19,5 @@ sook = "sook.pipeline:main"
 sook-paired = "sook.paired_sft:main"
 
 [tool.setuptools]
-packages = ["sook", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.timelinegen", "evaluation"]
+packages = ["sook", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.timelinegen", "evaluation", "evaluation.overnight"]
 package-dir = {sook = "src/sook"}
