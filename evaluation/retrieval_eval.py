@@ -8,7 +8,8 @@ Methods: `bm25` (word tokens), `bge-m3` ([CLS] pooling), `qwen3-emb-0.6b|4b|8b` 
 pooling, instruction before queries only, as on the model cards). `--date-filter` adds a
 `<method>+date` run ranked only over documents whose validity interval contains the date in the
 query metadata (R4 "dense + date filtering"); with `--observed-field` it also excludes documents
-recorded after the query's observation date (as-known). Writes OUT/<method>/run.json (top 100 per
+recorded after the query's observation date (as-known). Documents listed in a query's
+`metadata.excluded` (TEMPO's negative_ids) are never ranked for it. Writes OUT/<method>/run.json (top 100 per
 query), per_query.jsonl (with the query's family) and metrics.json (means with 95% intervals that
 resample whole families).
 """
@@ -91,8 +92,15 @@ def scores(method, corpus, ids, queries, instruction=INSTRUCTION, embed=None):
             yield q, row.astype(float)
 
 
-def evaluate(run, qrels, queries, output, ks=(1, 5, 10)):
+def evaluate(run, qrels, queries, output, ks=(1, 5, 10), group=None):
+    """`group` maps a document to its group (e.g. the article of an article version); then
+    `group@1` says whether the top document is in a relevant group, which separates finding the
+    article from choosing its version (success@1)."""
     rows = per_query(qrels, run, ks)
+    if group:
+        for qid, row in rows.items():
+            first = next(iter(run.get(qid, {})), None)
+            row["group@1"] = float(first is not None and group.get(first) in {group.get(d) for d in qrels[qid]})
     family = {q["_id"]: q.get("metadata", {}).get("family", q["_id"]) for q in queries}
     output.mkdir(parents=True, exist_ok=True)
     (output / "run.json").write_text(json.dumps(run), encoding="utf-8")
@@ -118,6 +126,7 @@ def parse(argv=None):
     parser.add_argument("--until-field", default="effective_until")
     parser.add_argument("--observed-field")
     parser.add_argument("--recorded-field", default="promulgated")
+    parser.add_argument("--group-field", help="document metadata field naming its group, e.g. cid (article)")
     return parser.parse_args(argv)
 
 
@@ -128,17 +137,26 @@ def main(argv=None, embed=None):
     qrels = read_qrels(args.data / "qrels" / f"{args.split}.tsv")
     queries = [q for q in jsonl(args.data / "queries.jsonl") if q["_id"] in qrels]
     masks = Masks(corpus, ids, args) if args.date_filter else None
+    position = {doc: i for i, doc in enumerate(ids)}
+
+    def allowed(q):
+        mask = np.ones(len(ids), dtype=bool)
+        mask[[position[d] for d in q.get("metadata", {}).get("excluded", []) if d in position]] = False
+        return mask
+
     results = {}
     for method in args.methods:
         runs = {method: {}, **({f"{method}+date": {}} if masks else {})}
         for q, s in scores(method, corpus, ids, queries, args.instruction, embed):
-            runs[method][q["_id"]] = top(ids, s)
+            keep = allowed(q)
+            runs[method][q["_id"]] = top(ids, np.where(keep, s, -np.inf))
             if masks:
-                runs[f"{method}+date"][q["_id"]] = top(ids, np.where(masks(q), s, -np.inf))
+                runs[f"{method}+date"][q["_id"]] = top(ids, np.where(keep & masks(q), s, -np.inf))
+        group = {d: corpus[d].get("metadata", {}).get(args.group_field) for d in ids} if args.group_field else None
         for name, run in runs.items():
-            results[name] = evaluate(run, qrels, queries, args.output / name)
+            results[name] = evaluate(run, qrels, queries, args.output / name, group=group)
             print(f"{name}: " + ", ".join(f"{k} {v:.3f}" for k, v in results[name].items()
-                                          if k in ("success@1", "recall@10", "ndcg@10")), flush=True)
+                                          if k in ("success@1", "group@1", "recall@10", "ndcg@10")), flush=True)
     return results
 
 

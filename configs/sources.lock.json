@@ -49,6 +49,16 @@
       "url": "https://github.com/Aries-chen/TransMem.git",
       "revision": "1d7cab87015c3f47120c4d3d76d3544a8e6470b5",
       "role": "baseline"
+    },
+    "fiscal-fr-bench": {
+      "url": "https://github.com/rosecymbler/fiscal-fr-bench.git",
+      "revision": "6ca3807d46926f6f5b355d2d435b4baa05300bdf",
+      "role": "data"
+    },
+    "tempo": {
+      "url": "https://github.com/tempo-bench/Tempo.git",
+      "revision": "8731487254e0988eaf2ca4ae3e93ff587fec64d0",
+      "role": "evaluation"
     }
   },
   "datasets": {
@@ -172,6 +182,29 @@
           "name": "Test_Time_Learning-00000-of-00001.parquet",
           "bytes": 3947476,
           "sha256": "5338753be48f925d03318eed66117286e3489025fabe050a547bd086cd7d79c0"
+        }
+      ]
+    },
+    "fiscalqa": {
+      "repo": "fiscal-fr-bench",
+      "files": [
+        {
+          "source": "data/articles_cgi_versioned.parquet",
+          "name": "articles_cgi_versioned.parquet",
+          "bytes": 18934976,
+          "sha256": "dabd76c9836c75b3d01fee39cbce94b1d67e8ecaf3cd0fcb9304a2946a0c8cb5"
+        },
+        {
+          "source": "data/benchmark/questions.json",
+          "name": "questions.json",
+          "bytes": 363676,
+          "sha256": "ef7d86a1032f0d181a76071d6c739b93a4132d3f9315e15e933b50559fd6c5bc"
+        },
+        {
+          "source": "data/benchmark/scored209_qids.txt",
+          "name": "scored209_qids.txt",
+          "bytes": 4895,
+          "sha256": "59a719dd5684173666b9619536b38bc29fac5f36c1e9fe4221c6d1d740b46c7d"
         }
       ]
     }

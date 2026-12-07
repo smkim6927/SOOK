@@ -38,7 +38,7 @@ main() {
         echo "no CUDA 12 vLLM installed; installing transformers only (slower backend)"
         "$uv" pip install --python "$py" torch transformers --torch-backend=cu126 || echo "FAILED: torch/transformers"
     fi
-    "$uv" pip install --python "$py" rank-bm25==0.2.2 pyarrow==22.0.0 ijson==3.4.0.post0 tqdm huggingface_hub "wandb>=0.19,<1" \
+    "$uv" pip install --python "$py" rank-bm25==0.2.2 pyarrow==22.0.0 ijson==3.4.0.post0 tqdm huggingface_hub "wandb>=0.19,<1" "datasets>=3,<5" \
         || echo "FAILED: data packages"
     "$py" - <<'PY'
 import sys

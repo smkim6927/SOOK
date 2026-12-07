@@ -60,6 +60,44 @@ class RunnerTests(unittest.TestCase):
             run = json.loads((Path(tmp) / "out/bge-m3+date/run.json").read_text())
             self.assertNotIn("art1@v2", run["q1"])  # not yet in force on 2021-05-01
 
+    def test_excluded_documents_are_never_ranked(self):
+        docs = [{"_id": "a", "text": "subsidy"}, {"_id": "b", "text": "subsidy subsidy"}]
+        query = {"_id": "q", "text": "subsidy", "metadata": {"excluded": ["b"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "qrels").mkdir()
+            (data / "corpus.jsonl").write_text("".join(json.dumps(d) + "\n" for d in docs))
+            (data / "queries.jsonl").write_text(json.dumps(query) + "\n")
+            (data / "qrels/test.tsv").write_text("query-id\tcorpus-id\tscore\nq\ta\t1\n")
+            retrieval_eval.main(["--data", str(data), "--output", str(data / "out"), "--methods", "bm25"])
+            self.assertEqual(list(json.loads((data / "out/bm25/run.json").read_text())["q"]), ["a"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FiscalQATests(unittest.TestCase):
+    def test_build_maps_versions_dates_and_families(self):
+        from datetime import datetime
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from benchmarks.adapters import fiscalqa
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            pq.write_table(pa.table({
+                "id": ["v1", "v2"], "cid": ["a", "a"], "num": ["156", "156"], "etat": ["MODIFIE", "VIGUEUR"],
+                "texte_clean": ["old", "new"], "date_debut": [datetime(2000, 1, 1), datetime(2006, 1, 1)],
+                "date_fin": [datetime(2006, 1, 1), datetime(2999, 1, 1)], "code_id": ["LEGITEXT000006069577"] * 2}),
+                src / "articles_cgi_versioned.parquet")
+            (src / "questions.json").write_text(json.dumps([
+                {"qid": "_CANARY_", "regime": "_CANARY_"},
+                {"qid": "R3-x", "regime": "R3", "prompt": "Au 3 août 2005 ?", "date_anchor": "2005-08-03",
+                 "gold": {"article_cid": "a", "version_id": "v1"}}]))
+            (src / "scored209_qids.txt").write_text("R3-x\n")
+            manifest = fiscalqa.build(src, src / "out")
+            docs = [json.loads(line) for line in (src / "out/corpus.jsonl").read_text().splitlines()]
+            query = json.loads((src / "out/queries.jsonl").read_text())
+        self.assertEqual((manifest["documents"], manifest["queries"]), (2, 1))
+        self.assertEqual(docs[1]["metadata"]["effective_until"], None)  # 2999-01-01 means still in force
+        self.assertEqual((docs[0]["title"], query["metadata"]), ("CGI article 156", {"date": "2005-08-03", "family": "a", "cid": "a"}))
