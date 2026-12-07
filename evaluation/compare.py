@@ -19,8 +19,8 @@ from statistics import mean, quantiles
 
 def family_accuracy(path, method, factor=None, unit="query"):
     """Per family, the share of units answered correctly. `unit` is a query, or a whole
-    switching triplet (`switch`, E2) or bitemporal pair (`pair`, E4) that counts only if every
-    query in it is correct."""
+    switching triplet (`switch`, E2), bitemporal pair (`pair`, E4) or matched-world probe pair
+    (`contrast`: the same probe in both worlds) that counts only if every query in it is correct."""
     if factor and unit != "query":
         raise ValueError("a factor selects queries, so it cannot be combined with switch or pair units")
     units = defaultdict(list)
@@ -31,6 +31,9 @@ def family_accuracy(path, method, factor=None, unit="query"):
                 continue
             if unit == "query":
                 units[row["family"], row["query"]].append(row["evidence_correct"])
+            elif unit == "contrast":
+                if row.get("contrast") is not None:
+                    units[row["family"], row["contrast"]].append(row["evidence_correct"])
             elif row[unit] is not None:
                 units[row["family"], (row["episode"], row[unit])].append(row["evidence_correct"])
     hits, counts = defaultdict(int), defaultdict(int)
@@ -83,8 +86,9 @@ def main():
     parser.add_argument("--a", type=spec, required=True, help="predictions.jsonl:method")
     parser.add_argument("--b", type=spec, required=True, help="predictions.jsonl:method")
     parser.add_argument("--factor", help="score only queries with this deciding factor")
-    parser.add_argument("--unit", choices=("query", "switch", "pair"), default="query",
-                        help="switch: E2 triplets, pair: E4 bitemporal pairs, each correct only if whole")
+    parser.add_argument("--unit", choices=("query", "switch", "pair", "contrast"), default="query",
+                        help="switch: E2 triplets, pair: E4 bitemporal pairs, contrast: one probe in both "
+                             "matched worlds; each counts only if wholly correct")
     parser.add_argument("--seed", type=int, default=911)
     parser.add_argument("--output", type=Path, help="also write the full JSON here")
     args = parser.parse_args()

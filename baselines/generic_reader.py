@@ -3,8 +3,10 @@
 It plays the off-the-shelf pipeline (a TIMEX-style tagger such as HeidelTime or SUTime that
 normalises every expression against the document date, then slot filling by cue words): dates
 are anchored to the posting day, the start follows "effective / from / as of / starting", the
-last day follows "through / until", and a notice that opens with a correction cue and names a
-day and a value in its header corrects the notice posted that day with that value. Written from
+last day follows "through / until", a leading "draft / unsigned / not in force" clause marks a
+draft, and a notice that opens with a correction cue and names a day and a value in its header
+corrects the notice posted that day with that value. It does not date a start by an event
+mentioned in another notice. Written from
 general English date usage, not from `narrate`'s phrasebooks. `baselines.nl.generic` applies
 the links and runs the Temporal Resolver.
 """
@@ -22,7 +24,8 @@ DATE = re.compile(rf"""(?ix)
 | (?P<d1>\d{{1,2}})\s(?P<m1>{_M})(?:,?\s(?P<y1>\d{{4}}))?
 | (?P<m2>{_M})\s(?P<d2>\d{{1,2}})(?:,?\s(?P<y2>\d{{4}}))?
 | (?:in\s)?(?P<n>{_N})\s(?P<unit>days?|weeks?)
-  (?:\s(?P<dir>from\snow|from\stoday|hence|later|ago|back|before\stoday|earlier))?
+  (?:\s(?P<dir>from\snow|from\stoday|hence|later|after\spublication|ago|back|before\stoday|earlier
+  |before\sthis\snotice|prior\sto\spublication))?
 | (?P<wdir>this|last|next|coming|past)\s(?P<wd>{_W})
 | (?P<after2>(?:the\s)?day\safter\stomorrow) | (?P<before2>(?:the\s)?day\sbefore\syesterday)
 | (?P<word>today|tomorrow|yesterday)
@@ -30,7 +33,10 @@ DATE = re.compile(rf"""(?ix)
 START = re.compile(r"(?i)\b(effective|effect|from|as of|starting|beginning|begins|starts)\s*$")
 END = re.compile(r"(?i)\b(through|until|till|to|thru)\s*$")
 CORRECTION = re.compile(r"(?i)^(correction|update|amendment|erratum)\b")
-STOP = {"Service", *(m.capitalize() for m in MONTHS), *(w.capitalize() for w in WEEKDAYS)}
+STATUS = re.compile(r"(?i)^[^:]*\b(draft|unsigned|not (?:yet )?in force)\b[^:]*:\s*")
+# Discourse markers and notice labels are not values.
+STOP = {"Service", "Notice", "Note", "Heads", "Please", "Revised", "Change", "Calendar", "Log", "Draft",
+        "Unsigned", *(m.capitalize() for m in MONTHS), *(w.capitalize() for w in WEEKDAYS)}
 
 
 def _nearest(posted, month, day):
@@ -54,7 +60,8 @@ def normalize(m, posted):
     if g["n"]:
         n = int(g["n"]) if g["n"].isdigit() else NUMBERS[g["n"].lower()]
         n *= 7 if g["unit"].lower().startswith("week") else 1
-        back = (g["dir"] or "").lower() in ("ago", "back", "before today", "earlier")
+        back = " ".join((g["dir"] or "").lower().split()) in (
+            "ago", "back", "before today", "earlier", "before this notice", "prior to publication")
         return posted + timedelta(-n if back else n)
     if g["wd"]:
         forward = g["wdir"].lower() in ("this", "next", "coming")
@@ -73,6 +80,8 @@ def values(text):
 
 def read(text, posted, query):
     ref_day = ref_value = None
+    status = STATUS.match(text)
+    text = text[status.end():] if status else text
     body = text
     if CORRECTION.match(text) and ": " in text:
         head, body = text.split(": ", 1)
@@ -89,10 +98,10 @@ def read(text, posted, query):
             start = normalize(m, posted)
     subject = re.search(r"Service \d+(?: annex)?", body)
     named = values(body)
-    condition = re.search(r"\b(\w+) shifts?\b", body)
+    condition = re.search(r"\b(?!the\b|a\b)(\w+) shifts?\b", body)  # "night shift", not "the shift handover"
     return {"subject": subject[0] if subject else None,
             "relation": query.relation if query.relation in body else None,
             "value": named[0] if named else None, "valid_from": start or posted, "last_day": last,
             "condition": condition[1] if condition else None, "ref_day": ref_day, "ref_value": ref_value,
-            "shift": None}
+            "shift": None, "status": "draft" if status else None, "anchor": None, "offset": None}
 

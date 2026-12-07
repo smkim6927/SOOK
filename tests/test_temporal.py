@@ -13,12 +13,12 @@ import unittest
 from unittest import mock
 
 from baselines.nl import blind
-from baselines.selectors import temporal_resolver
+from baselines.selectors import resolve, temporal_resolver
 from benchmarks.adapters.atoke import questions as atoke_questions
 from benchmarks.adapters.memconflict import questions as memconflict_questions
 from benchmarks.adapters.timeconflict import UnscorableRange, adapt, anchors, interval, named_span
 from benchmarks.adapters.timeconflict import prepare as prepare_timeconflict
-from benchmarks.schema import Episode, MemoryRecord, Query
+from benchmarks.schema import EVENT, Episode, MemoryRecord, Query
 from benchmarks.timelinegen.generator import generate, make_world
 from benchmarks.timelinegen.narrate import narrate, parse, read_day
 from benchmarks.timelinegen.stories import STORIES, make_story
@@ -306,19 +306,49 @@ class NoticeTests(unittest.TestCase):
 
     def test_llm_reader_resolves_what_it_writes(self):
         from baselines.llm_reader import LLMReader, answer
-        episode = narrate(make_story("family-0007", "chain", 7, True, "test"), "unseen", 7, True)
-        gold = {r.text: r for r in episode.records}
+        for story in ("chain", "linked"):
+            episode = narrate(make_story("family-0007", story, 7, True, "test"), "unseen", 7, True)
+            gold = {r.text: r for r in episode.records}
+            events = {r.subject: r for r in episode.records if r.relation == EVENT}
 
-        def oracle(prompt):  # writes the hidden fields of the notice the prompt asks about
-            line = prompt.split("\nNotice [", 1)[1].split("\nJSON:")[0]
-            record = gold[line.split(": ", 1)[1]]
-            return "```json\n" + answer(record, episode.records) + "\n```"
-        reader = LLMReader(oracle)
-        rows = list(run_episode(episode, "llm_reader", reader))
-        self.assertTrue(all(r["evidence_correct"] for r in rows))
-        self.assertEqual(field_scores([episode], lambda records, query: reader.rebuild(records))["exact"], 1.0)
-        rows = list(run_episode(episode, "llm_reader", LLMReader(lambda prompt: "no idea")))
+            def oracle(prompts):  # writes the hidden fields of the notice each prompt asks about
+                lines = [p.split("\nNotice [", 1)[1].split("\nJSON:")[0] for p in prompts]
+                return ["```json\n" + answer(gold[line.split(": ", 1)[1]], episode.records, events) + "\n```"
+                        for line in lines]
+            reader = LLMReader(oracle)
+            rows = list(run_episode(episode, "llm_reader", reader))
+            self.assertTrue(all(r["evidence_correct"] for r in rows), story)
+            self.assertEqual(field_scores([episode], lambda records, query: reader.rebuild(records))["exact"], 1.0)
+        rows = list(run_episode(episode, "llm_reader", LLMReader(lambda prompts: ["no idea"] * len(prompts))))
         self.assertTrue(all(r["selected"] is None for r in rows))
+
+
+class StatusAnchorTests(unittest.TestCase):
+    """Ported public-notice phenomena: drafts stay stored but out of force; event-dated starts wait."""
+
+    def test_rule_reads_status_and_anchor_and_readers_differ(self):
+        late = make_story("family-0003", "followup", 7, False, "test")
+        early = make_story("family-0003", "linked", 7, True, "test")
+        for episode, factor in ((late, "status"), (early, "anchor")):
+            rows = list(run_episode(episode, "temporal_resolver"))
+            self.assertTrue(all(r["evidence_correct"] for r in rows))
+            self.assertIn(factor, {r["factor"] for r in rows})
+        draft = next(r for r in late.records if r.status == "draft")
+        asked = replace(late.probes[0].query, valid_at=draft.valid_from, known_at=draft.recorded_at)
+        self.assertNotEqual(resolve(late.records, asked, corrections=True), draft.memory_id)
+        self.assertEqual(resolve(late.records, asked, corrections=True, status=False), draft.memory_id)
+        nl = narrate(early, "seen", 7)
+        hits = lambda method: sum(r["evidence_correct"] for r in run_episode(nl, method))  # noqa: E731
+        self.assertEqual(hits("nl_rule_full"), len(nl.probes))
+        self.assertLess(hits("nl_generic"), len(nl.probes))  # dates the order by its posting day
+        self.assertEqual(sum(r["evidence_correct"] for r in run_episode(narrate(late, "unseen", 7), "nl_generic")),
+                         len(late.probes))  # a leading "unsigned" clause is a generic cue
+
+    def test_matched_worlds_share_everything_but_the_contrast(self):
+        a, b = (make_story("family-0003", "followup", 7, crosses, "test") for crosses in (True, False))
+        key = lambda r: (r.subject, r.value, r.valid_from, r.recorded_at)  # noqa: E731
+        self.assertEqual(sorted(map(key, a.records)), sorted(map(key, b.records)))
+        self.assertEqual({r.status for r in a.records} ^ {r.status for r in b.records}, {"draft"})
 
 
 class CompareTests(unittest.TestCase):
@@ -338,6 +368,10 @@ class CompareTests(unittest.TestCase):
             paired = [dict(r, episode=r["family"], pair="p") for r in rows]
             path.write_text("".join(json.dumps(r) + "\n" for r in paired))
             self.assertEqual(compare((path, "a"), (path, "b"), unit="pair")["delta"], 1.0)
+            # Across matched worlds: q1 of both worlds (two episodes of one family) forms one unit.
+            worlds = [dict(r, episode=f"{r['family']}-{w}", contrast=r["query"]) for r in rows for w in (0, 1)]
+            path.write_text("".join(json.dumps(r) + "\n" for r in worlds))
+            self.assertEqual(compare((path, "a"), (path, "b"), unit="contrast")["delta"], 0.5)
             path.write_text("".join(json.dumps(r) + "\n" for r in rows if not (r["method"] == "b" and r["family"] == "f0")))
             with self.assertRaises(ValueError):
                 compare((path, "a"), (path, "b"))

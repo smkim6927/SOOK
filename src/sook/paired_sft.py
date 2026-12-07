@@ -18,7 +18,8 @@ POLICY = ("Rules: relative days count from a notice's posting day. A notice appl
           "through its last day, if it gives one. A notice for one shift applies only to questions about that "
           "shift and then wins over general notices. A correction replaces the notice it refers to. Among the "
           "notices that apply on the asked day, the latest effective day wins, then the latest posted; "
-          "if notices tie with different values, answer Z.")
+          "if notices tie with different values, answer Z. Drafts and unsigned proposals are not in force. "
+          "A start given relative to an event counts only once a notice dates that event.")
 
 
 def choice_prompt(records, query, text_only=False):

@@ -4,7 +4,8 @@ A notice reader feeds the Temporal Resolver; its mistakes become wrong fields. T
 mistakes directly into structured TimelineGen records (gold untouched) and scores the
 non-destructive resolver, the destructive latest-only store (`hard_forgetting`) and versioned
 RAG. `date`: a record's effective day moves 1-7 days either way; `link`: a correction loses its
-`supersedes` link; `end`: a bounded record loses its last day. The rate where the resolver falls
+`supersedes` link; `end`: a bounded record loses its last day; `status`: a draft is read as in
+force; `anchor`: an event-dated start is read as known before the event's record. The rate where the resolver falls
 to a store that forgets is the reading accuracy a reader must reach.
 
   python -m evaluation.noise --data data/processed/timelinegen-stories/test.jsonl --output runs/noise
@@ -20,7 +21,7 @@ from benchmarks.schema import read_episodes
 from evaluation.metrics import summarize
 from evaluation.runner import run_episode
 
-KINDS = ("date", "link", "end")
+KINDS = ("date", "link", "end", "status", "anchor")
 METHODS = ("temporal_resolver", "hard_forgetting", "versioned_rag")
 METRICS = ("evidence_accuracy", "stateful_switching_accuracy", "bitemporal_paired_accuracy", "over_suppression")
 
@@ -30,11 +31,16 @@ def corrupt(record, kind, rng):
         return replace(record, valid_from=record.valid_from + timedelta(rng.choice((-1, 1)) * rng.randint(1, 7)))
     if kind == "link":
         return replace(record, supersedes=None)
+    if kind == "status":
+        return replace(record, status=None)
+    if kind == "anchor":
+        return replace(record, anchor=None)
     return replace(record, valid_until=None)
 
 
 def applies(record, kind):
-    return {"date": True, "link": record.supersedes is not None, "end": record.valid_until is not None}[kind]
+    return {"date": True, "link": record.supersedes is not None, "end": record.valid_until is not None,
+            "status": record.status == "draft", "anchor": record.anchor is not None}[kind]
 
 
 def noisy(episode, kind, p, rng):

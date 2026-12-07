@@ -14,7 +14,7 @@ from baselines.selectors import resolve
 from benchmarks.timelinegen.narrate import MONTHS, WEEKDAYS, compose, parse
 
 HIDDEN = dict(subject=None, relation=None, value=None, valid_from=None, valid_until=None,
-              supersedes=None, condition=None)
+              supersedes=None, condition=None, status=None, anchor=None)
 NOT_VALUES = {"Service", "Notice", "Correction", "Update", "Heads", "Please", "Revised", "Change",
               *MONTHS, *WEEKDAYS}
 
@@ -31,7 +31,8 @@ def read_loosely(text, posted, query):
     return {"subject": subject[0] if subject else None,
             "relation": query.relation if query.relation in body else None,
             "value": values[0] if values else None, "valid_from": posted, "last_day": None,
-            "condition": None, "ref_day": None, "ref_value": None, "shift": None}
+            "condition": None, "ref_day": None, "ref_value": None, "shift": None,
+            "status": None, "anchor": None, "offset": None}
 
 
 def as_records(records, fields, links):
@@ -40,6 +41,7 @@ def as_records(records, fields, links):
         f = fields[r.memory_id]
         out.append(replace(r, subject=f["subject"], relation=f["relation"], value=f["value"],
                            valid_from=f["valid_from"], supersedes=links[r.memory_id], condition=f["condition"],
+                           status=f["status"], anchor=f["anchor"],
                            valid_until=f["last_day"] + timedelta(1) if f["last_day"] else None))
     return out
 

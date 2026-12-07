@@ -1,12 +1,18 @@
 """Non-oracle baselines see the same observed records and public query as SOOK."""
+from benchmarks.schema import EVENT
 from sook.retrieval import in_scope, matches, relevance
 
 
-def resolve(records, query, *, corrections, specificity=True, effective=True):
-    """`specificity` and `effective` exist only to ablate the rule (evaluation/factors.py)."""
-    revoked = {r.supersedes for r in records if r.supersedes} if corrections else set()
-    active = [r for r in records if matches(r, query) and in_scope(r, query)
-              and r.memory_id not in revoked and r.applies(query.valid_at)]
+def resolve(records, query, *, corrections, specificity=True, effective=True, status=True, anchors=True):
+    """Drafts stay stored but are not in force; a start dated by an event counts once a record of
+    that event is known. `specificity`, `effective`, `status` and `anchors` exist only to ablate
+    the rule (evaluation/factors.py)."""
+    in_force = [r for r in records if not (status and r.status == "draft")]
+    events = {r.subject for r in records if r.relation == EVENT}
+    revoked = {r.supersedes for r in in_force if r.supersedes} if corrections else set()
+    active = [r for r in in_force if matches(r, query) and in_scope(r, query) and r.memory_id not in revoked
+              and (not anchors or r.anchor is None or r.anchor in events)
+              and r.valid_from is not None and r.applies(query.valid_at)]
     if not active:
         return None
 

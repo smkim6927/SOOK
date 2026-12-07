@@ -16,7 +16,7 @@ from pathlib import Path
 from baselines.nl import READERS, blind
 from benchmarks.schema import read_episodes
 
-FIELDS = ("subject", "relation", "value", "valid_from", "valid_until", "condition")
+FIELDS = ("subject", "relation", "value", "valid_from", "valid_until", "condition", "status", "anchor")
 
 
 def field_scores(episodes, rebuild):
