@@ -5,13 +5,18 @@ checkpoint is resumed only with the same identity and encoder revision; a traine
 only with the features and encoder revision it was trained with; `--print-run-id` names the run
 without training, so scripts never pick a run folder by globbing.
 """
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
+    raise unittest.SkipTest("torch is not installed")
+
 import contextlib
 from dataclasses import replace
 import io
 import json
 from pathlib import Path
 import tempfile
-import unittest
 from unittest import mock
 
 import torch

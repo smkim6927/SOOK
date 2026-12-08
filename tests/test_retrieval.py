@@ -1,4 +1,5 @@
 """Deterministic retrieval metrics and the BEIR-layout baseline runner (stub embedder, no GPU)."""
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -34,6 +35,7 @@ def stub_embed(texts, bar=None):
 
 
 class RunnerTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "needs torch")
     def test_date_filter_picks_the_version_in_force(self):
         docs = [
             {"_id": "art1@v1", "title": "art1", "text": "subsidy rate 50",

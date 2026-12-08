@@ -6,10 +6,15 @@ metric must equal those of the run that was never stopped. TPOUR's frozen refere
 projection and set preference's frozen reference is the reasoner as the reasoning stage began, so a
 resume that rebuilt either from already-trained weights would change the result.
 """
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
+    raise unittest.SkipTest("torch is not installed")
+
 import json
 from pathlib import Path
 import tempfile
-import unittest
 from unittest import mock
 
 import torch

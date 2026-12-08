@@ -5,9 +5,14 @@ sets of padding only, rules whose only candidate is "insufficient", and cases wi
 record (an unusable transcription) must give finite losses and finite gradients; an invalid input is
 counted and scored as wrong, never dropped.
 """
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
+    raise unittest.SkipTest("torch is not installed")
+
 import copy
 import tempfile
-import unittest
 
 import torch
 

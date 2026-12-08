@@ -1,12 +1,17 @@
 """CTD neural package: input/target separation, cutoff visibility, interval boundaries, candidate
 pools, interaction modules (shape, gradients, padding, permutation, NaN/Inf), losses with several
 valid answers, calibration, split isolation, deterministic decoding and checkpoint resumption."""
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
+    raise unittest.SkipTest("torch is not installed")
+
 import copy
 from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
-import unittest
 
 import torch
 

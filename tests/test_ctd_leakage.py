@@ -8,10 +8,15 @@ edit would matter if the record were known (checked with visibility "all").
 Gold: replacing gold answers, evidence, decisions, factors, counterfactual labels and metadata
 changes neither; the model's forward pass ignores the batch's targets.
 """
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
+    raise unittest.SkipTest("torch is not installed")
+
 import copy
 from datetime import date, timedelta
 import tempfile
-import unittest
 
 import torch
 

@@ -1,5 +1,6 @@
 """Public-benchmark QA harness with a stub model: loaders, memory views, answer/score/summary."""
 import contextlib
+import importlib.util
 import io
 import json
 import shutil
@@ -126,6 +127,7 @@ class LoaderTests(unittest.TestCase):
 
 
 class HarnessTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "needs torch")
     def test_answer_judge_summary(self):
         c = case(["user residence is Darwin.", "chat", "user residence is Melbourne."],
                  [qa.Question("q1", "dynamic_conflict", "what is the residence now?", ("Melbourne",), 3, "2024-01-03"),
