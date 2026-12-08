@@ -6,16 +6,8 @@ from itertools import product
 
 import numpy as np
 
+from evaluation.compare import holm  # noqa: F401  (one implementation for every report)
 from . import common as io
-
-
-def holm(pvalues):
-    order = sorted(pvalues, key=pvalues.get)
-    out, previous = {}, 0.0
-    for rank, k in enumerate(order):
-        previous = max(previous, min(1.0, (len(order) - rank) * pvalues[k]))
-        out[k] = previous
-    return out
 
 
 def interval(groups):
@@ -71,6 +63,11 @@ def compare(a, b):
         by_case[key[0]].append(int(a[key]["answer_correct"]) - int(b[key]["answer_correct"]))
     delta = np.array([np.mean(v) for v in by_case.values()])
     ci = interval({i: [d] for i, d in enumerate(delta)})["ci95"]
+    # Question-micro estimand (what the accuracy tables report), with its own case bootstrap.
+    pooled = np.array([[sum(v), len(v)] for v in by_case.values()], dtype=float)
+    rng = np.random.default_rng(io.SEED)
+    picks = pooled[rng.integers(len(pooled), size=(10_000, len(pooled)))].sum(axis=1)
+    micro_ci = np.quantile(picks[:, 0] / picks[:, 1], [0.025, 0.975]).tolist()
     nonzero = delta[delta != 0]
     threshold = abs(nonzero.sum()) - 1e-10
     if len(nonzero) <= 20:
@@ -89,6 +86,8 @@ def compare(a, b):
     return {
         "delta": float(delta.mean()),
         "ci95": ci,
+        "delta_micro": float(pooled[:, 0].sum() / pooled[:, 1].sum()),
+        "ci95_micro": micro_ci,
         "sign_flip_p": p,
         "cases_better": int(sum(delta > 0)),
         "cases_worse": int(sum(delta < 0)),

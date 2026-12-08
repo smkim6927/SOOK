@@ -35,13 +35,27 @@
 
 ## 채점과 통계
 
-- **결정론적 채점만 쓴다 (2026-12-07 변경).** LLM judge와 사람 평가는 쓸 수 없는 환경이다. `score` 단계는 세 가지를 계산한다.
-  - `match`: 정규화한 기준 답이 답 안에 있는가.
-  - `exact`: 정규화한 완전 일치.
-  - `f1`: 기준 답과의 최고 토큰 F1.
-  요약, 비교, W&B 결과표는 모두 이 값을 쓴다.
-- **이 채점이 의미 있는 데이터.** 답이 짧은 MemoryAgentBench, MINTEval, AToKe에서만 의미가 크다. MemConflict와 LongMemEval은 답이 자유 서술이라 문자열 채점으로는 정확도를 낮게 잡는다. 그래서 이 QA 실험은 기억 보존을 보는 보조 실험으로 둔다. 주 평가는 [CTD 평가 틀](../docs/ctd_framework.md)의 결정론적 과제(버전 ID, 공동 버전, qrels 검색 지표)로 한다.
-- **judge (보조).** `JUDGE=<model>`을 주면 LLM 판정을 `judge-<model>.jsonl`에 따로 남긴다. 예측 파일에는 섞지 않고 결론에도 쓰지 않는다. 예전 파이프라인이 예측 행에 넣은 판정은 `score`가 같은 방식으로 옮긴다.
+- **채점 (2026-12-08 개정, scorer `qa-v3`).** `score`는 예측 폴더를 고치지 않는다. 결과는 별도 폴더 `<run>-scored/`에 쓴다(`scores.jsonl`, `metrics.json`, `scorer_config.json`). `scorer_config.json`에는 scorer 버전, 저장소 commit, 원본 파일 hash가 남는다.
+  - **주 지표 `answer`:** 데이터셋별 규칙(`evaluation/overnight/scoring.py`)으로 정한다. 규칙은 다음을 다룬다.
+    - 답변 거부(refusal) 처리
+    - LongMemEval abstention 문항
+    - AToKe 별칭 완전 일치
+    - MemConflict 지정 값과 yes/no
+    - MINTEval 정수
+    - 완전 일치
+  - 규칙으로 정할 수 없는 답은 고정 revision의 BEM 답 동치 분류기(BERT, LLM 아님)로 판정한다. `--equivalence none`이면 판정하지 않고 남겨 두고, 판정 비율을 coverage로 보고한다.
+  - **abstention:** 정답이 있는 문항의 거부(false abstention)와, 답이 없는 문항의 올바른 거부를 따로 보고한다.
+  - **AToKe:** historical, updated, paired(둘 다 정답) 정확도를 보고한다.
+  - **보조 지표:** `match`(기준 답 토큰이 부정·"or" 없이 연속으로 포함), `exact`, `f1`. 예: "100"은 "10"과, "Not Paris"는 "Paris"와 일치로 치지 않는다.
+  - **근거 정확도:** gold 근거 ID가 없어서 N/A로 둔다. 답 정확도를 복사하지 않는다.
+- **통계.**
+  - 정확도는 질문 단위 평균(micro)이고, 구간은 사례 bootstrap이다.
+  - 방법 비교는 사례 단위 평균 차이(macro, sign-flip 검정)와 질문 단위 차이(micro)를 함께 보고한다.
+  - 보고서의 모든 비교에는 Holm 보정을 함께 적용한다. H2는 mem_latest 대비 비열등성으로 판정한다(macro 하한 > −0.05).
+  - 두 방법의 (사례, 문항) ID 집합과 기준 답 hash가 다르면 비교를 멈춘다.
+- **이전 결과(12/7 Qwen3-8B, judge 기반)는 보존한다.** 그 judge는 정답이 있는 문항의 "You do not know"를 정답으로 처리한 경우가 많았다. 그래서 이 결과는 재채점 전에는 결론에 쓰지 않는다. 재채점 경로는 둘이다.
+  - 결정론 부분: `bench_qa score --equivalence none`
+  - 전체: `experiments/benchmarks/overnight.sh` (P0, BEM 포함)
 - **다시 돌릴 때.** 예측은 문항 ID 집합과 `settings.json`(모델, 예산, 프롬프트 hash, 추출 방식, dense 임베더)이 모두 같을 때만 재사용한다. 설정 기록이 없는 예전 예측은 문항 ID가 같으면 재사용하고, 그 사실을 출력한다.
 - **사실 추출은 인과적이다.** 추출 단위가 질문의 관측 경계를 넘지 않는다. 그래서 어떤 답도 그 질문이 볼 수 없는 항목과 함께 읽힌 사실을 쓰지 않는다. 이전 버전은 경계를 넘는 단위가 있을 수 있었다.
 - **동일 예산.** 방법별 기본 예산이 다르다(전체 문맥 28k, RAG 6k, 기억 12k). `BUDGET=6000 sh experiments/benchmarks/run.sh`로 모든 방법을 같은 예산에서 따로 돌려 별도 폴더(`<model>-budget6000`)에 남긴다.

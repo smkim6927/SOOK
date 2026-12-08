@@ -4,8 +4,8 @@
 #   sh experiments/benchmarks/run.sh 2>&1 | tee experiments/benchmarks/run-Qwen3-8B.log
 #   MODEL=Qwen/Qwen3-1.7B DATASETS="memconflict atoke" EXTRA="--max-cases 10" sh experiments/benchmarks/run.sh
 #   BUDGET=6000 sh experiments/benchmarks/run.sh     # equal prompt budget for every method (separate run folder)
-# Scoring is deterministic (match / exact / token F1). JUDGE=<model> adds auxiliary LLM verdicts,
-# kept apart from the predictions and never used for conclusions.
+# Scoring writes <run>-scored/ (dataset rules + pinned BEM answer-equivalence classifier; EQUIVALENCE=none
+# leaves undecided answers undecided). JUDGE=<model> adds auxiliary LLM verdicts in their own folder.
 # W&B (project SOOK, group bench-<model>) gets aggregates only: scores, timings, GPU use. Turn it
 # off with WANDB_MODE=disabled. Console capture is off so that no benchmark text is uploaded.
 # Writes experiments/benchmarks/results-<model>.md (aggregates only; safe to commit) and
@@ -63,16 +63,17 @@ for dataset in $datasets; do
         { echo "== $dataset failed; first raw rows:"; "$py" -m evaluation.bench_qa inspect --dataset "$dataset"; } >> "$log" 2>&1 || true
     fi
 done
-step "deterministic scoring"
-"$py" -m evaluation.bench_qa score --runs "$out"
+step "scoring (rules + pinned BEM equivalence; predictions are not modified)"
+scored="$out-scored"
+"$py" -m evaluation.bench_qa score --runs "$out" --output "$scored" --equivalence "${EQUIVALENCE:-bem}"
 if [ -n "$judge" ]; then
     step "auxiliary judge $judge"
     "$py" -m evaluation.bench_qa judge --runs "$out" --model "$judge" --max-model-len 8192
 fi
 step "summary"
-"$py" -m evaluation.bench_qa summary --runs "$out" > "experiments/benchmarks/results-$tag.md"
+"$py" -m evaluation.bench_qa summary --runs "$scored" > "experiments/benchmarks/results-$tag.md"
 cat "$log" >> "experiments/benchmarks/results-$tag.md"
-(cd "$out/.." && find "$tag" -name predictions.jsonl -o -name 'metrics*.json' -o -name config.json \
-    -o -name settings.json -o -name 'judge-*.jsonl' | \
+(cd "$out/.." && find "$tag" "$tag-scored" -name predictions.jsonl -o -name scores.jsonl -o -name 'metrics*.json' \
+    -o -name config.json -o -name settings.json -o -name scorer_config.json | \
     tar czf "$OLDPWD/experiments/benchmarks/bench-$tag.tar.gz" -T -)
 echo "done in $(( ($(date +%s) - started) / 60 )) min: experiments/benchmarks/results-$tag.md, experiments/benchmarks/bench-$tag.tar.gz"

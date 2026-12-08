@@ -2,8 +2,8 @@
 
   python -m evaluation.bench_qa retrieve --dataset memconflict --model Qwen/Qwen3-8B --output RUN [sampling]
   python -m evaluation.bench_qa answer  --dataset memconflict --model Qwen/Qwen3-8B --output RUN [sampling]
-  python -m evaluation.bench_qa score   --runs RUN
-  python -m evaluation.bench_qa summary --runs RUN > results.md
+  python -m evaluation.bench_qa score   --runs RUN [--output SCORED] [--equivalence bem|none]
+  python -m evaluation.bench_qa summary --runs SCORED > results.md
   python -m evaluation.bench_qa judge   --runs RUN --model Qwen/Qwen3-14B   (optional, auxiliary only)
   python -m evaluation.bench_qa inspect --dataset minteval    (first raw row, if a loader fails)
 
@@ -15,10 +15,18 @@ question's visibility boundary, so no answer can draw on items its question cann
 `retrieve` scores every chunk for every question with a dense embedder (BGE-M3) into
 RUN/<dataset>/dense_retrieval.json, which `answer` reads for rag_dense.
 
-Scoring is deterministic (`score`): `match` (a normalized reference inside the answer), `exact`
-(normalized exact match) and `f1` (best token F1 over references). These are what the summary
-reports and compares. An LLM judge is not part of the evaluation; `judge` remains only as an
-auxiliary check, kept in judge-<model>.jsonl beside the predictions and never mixed into them.
+`score` never modifies RUN: it writes SCORED/<dataset>/<method>/{scores.jsonl, metrics.json} and
+SCORED/scorer_config.json (scorer version, repository commit, source file hashes). Answer
+correctness comes from the dataset-aware rules in evaluation/overnight/scoring.py (refusals,
+labelled abstention items, AToKe entity aliases, MemConflict designated values and yes/no,
+MINTEval integers, exact matches); what those rules cannot decide goes to a pinned BEM answer-
+equivalence classifier (`--equivalence bem`, a BERT model, not an LLM) or stays undecided
+(`--equivalence none`, reported as coverage). Abstention is scored separately for answerable and
+labelled-unanswerable questions, and AToKe historical/updated/paired accuracy is reported. The
+string scores `match` (reference tokens contained, not negated or hedged), `exact` and `f1` are
+auxiliary. Evidence accuracy is not available for this QA (no gold evidence ids): N/A, never
+copied from answer correctness. An LLM judge is not part of the evaluation; `judge` writes
+auxiliary verdicts to its own folder.
 Embedding, answering and judging are separate runs so that two models never share the GPU.
 """
 import argparse
@@ -28,11 +36,13 @@ import json
 from pathlib import Path
 from random import Random
 import re
+import subprocess
 import time
+import unicodedata
 
 from baselines import memory_qa as mq
 from benchmarks.qa import LOADERS, load
-from evaluation.compare import compare
+from evaluation.compare import compare, holm, noninferior
 from sook.tracking import log_scores, progress, tracking
 
 JUDGE = """Decide whether a response answers a question correctly, given the reference answer.
@@ -61,20 +71,40 @@ def norm(text):
     return " ".join(re.sub(r"\b(a|an|the)\b", " ", re.sub(r"[^\w\s]", " ", str(text).lower())).split())
 
 
+TOKEN = re.compile(r"[+-]?\d+(?:[.,:/]\d+)*%?|[^\W_]+(?:'[^\W_]+)?")
+ARTICLES = {"a", "an", "the"}
+NEGATION = {"not", "no", "never", "neither", "nor", "without", "cannot", "can't", "isn't", "wasn't", "aren't",
+            "weren't", "don't", "doesn't", "didn't", "won't"}
+
+
+def tokens(text):
+    """Lower-cased word and number tokens; signs, decimals and separators stay inside numbers."""
+    text = unicodedata.normalize("NFKC", str(text)).casefold().replace("\u2019", "'")
+    return [t for t in TOKEN.findall(text) if t not in ARTICLES]
+
+
 def matches(prediction, answers):
-    pred = norm(prediction)
-    return any(a and (a in pred or a == pred) for a in map(norm, answers))
+    """A reference's tokens appear contiguously in the answer, not right after a negation and not
+    next to "or" (so "100" does not match "10", "not Paris" or "2020 or 2021" does not count)."""
+    pred = tokens(prediction)
+    for gold in map(tokens, answers):
+        n = len(gold)
+        for i in range(len(pred) - n + 1) if n else ():
+            if pred[i:i + n] == gold and not NEGATION & set(pred[max(0, i - 3):i]) \
+                    and "or" not in pred[max(0, i - 1):i] + pred[i + n:i + n + 1]:
+                return True
+    return False
 
 
 def exact(prediction, answers):
-    pred = norm(prediction)
-    return any(a and a == pred for a in map(norm, answers))
+    pred = tokens(prediction)
+    return any(gold and gold == pred for gold in map(tokens, answers))
 
 
 def token_f1(prediction, answers):
     """Best SQuAD-style token F1 over the references."""
-    pred, best = norm(prediction).split(), 0.
-    for gold in (norm(a).split() for a in answers):
+    pred, best = tokens(prediction), 0.
+    for gold in map(tokens, answers):
         common = sum((Counter(pred) & Counter(gold)).values())
         if common:
             precision, recall = common / len(pred), common / len(gold)
@@ -83,11 +113,23 @@ def token_f1(prediction, answers):
 
 
 SCORES = ("match", "exact", "f1")
+SCORER = "qa-v3"  # bump when a rule changes: scores of different versions never share a folder or run
 
 
-def deterministic(prediction, answers):
+def string_scores(prediction, answers):
     return {"match": matches(prediction, answers), "exact": exact(prediction, answers),
             "f1": token_f1(prediction, answers)}
+
+
+def repo_commit():
+    root = Path(__file__).resolve().parents[1]
+    try:
+        sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+        dirty = subprocess.check_output(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+                                        text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sha + ("+dirty" if dirty else "")
 
 
 def select_cases(dataset, args):
@@ -255,7 +297,9 @@ def answer(args, generate=None):
         # A rerun computes only missing methods, so keep what earlier runs recorded (facts, truncation).
         previous = json.loads((out / "config.json").read_text()) if (out / "config.json").exists() else {}
         config = {**previous, "dataset": dataset, "model": args.model, "revision": args.revision,
-                  "commit": getattr(generate, "commit", None), "backend": getattr(generate, "backend", None),
+                  "commit": getattr(generate, "commit", None),  # the model revision, kept for older readers
+                  "model_commit": getattr(generate, "commit", None), "repo_commit": repo_commit(),
+                  "backend": getattr(generate, "backend", None),
                   "cases": len(cases), "questions": len(questions), "seed": args.seed,
                   "sampling": {**DEFAULTS[dataset], **{k: getattr(args, k) for k in
                                ("max_cases", "per_case", "max_item_chars", "case_filter") if getattr(args, k)}},
@@ -299,7 +343,7 @@ def answer(args, generate=None):
                     rows = [{"dataset": dataset, "method": method, "family": case.case_id, "query": q.qid,
                              "kind": q.kind, "question": q.text, "date": q.date, "gold": list(q.answers),
                              "prediction": reply, "prompt_tokens": generate.count(p),
-                             **deterministic(reply, q.answers), "factor": None}
+                             **string_scores(reply, q.answers), "factor": None}
                             for (case, q), p, reply in zip(questions, prompts, replies, strict=True)]
                     path = out / method / "predictions.jsonl"
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -354,142 +398,206 @@ def _write_rows(path, rows):
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
 
-def score(args):
-    """Deterministic scores for every predictions file (also moves verdicts of the earlier judge-based
-    pipeline out of the prediction rows into judge-<model>.jsonl)."""
-    tag = args.runs.name
-    with tracking(f"{tag}/score", args.runs, {"scorer": "deterministic"}, group=f"bench-{tag}",
-                  job_type="score") as run:
+def answer_scores(rows, judge=None):
+    """Per question: answer correctness (rule, or BEM when `judge` is given, else None), abstention
+    flags, a reference fingerprint for paired comparisons, and the auxiliary string scores."""
+    from evaluation.overnight import scoring
+    if judge is not None:
+        out = scoring.score_batch(rows, judge)
+    else:
+        out = []
+        for r in rows:
+            correct, rule = scoring.deterministic(r)
+            out.append({"family": r["family"], "query": r["query"], "kind": r["kind"], "answer_correct": correct,
+                        "evidence_correct": None, "rule": rule if correct is not None else "undecided",
+                        "answerable": not scoring.unanswerable(r),
+                        "explicit_abstention": scoring.abstains(r["prediction"])})
+    for o, r in zip(out, rows, strict=True):
+        o.update(dataset=r["dataset"], method=r["method"], gold_hash=_sha(json.dumps([r.get("question"), r["gold"]])),
+                 **string_scores(r["prediction"], r["gold"]))
+    return out
+
+
+def answer_metrics(rows):
+    from evaluation.overnight import stats
+    decided = [r for r in rows if r["answer_correct"] is not None]
+    try:
+        groups = stats.metrics(decided)
+    except ValueError:  # an AToKe pair with an undecided half: report everything but pairs
+        groups = stats.metrics([r for r in decided if not r["kind"].startswith("AToKe-")])
+    return {"coverage": len(decided) / len(rows), "answer": groups, "evidence_accuracy": None}
+
+
+def score(args, judge=None):
+    """Score every predictions file under --runs into a separate folder (inputs are never changed)."""
+    out = args.output or args.runs.parent / f"{args.runs.name}-scored-{SCORER}-{args.equivalence}"
+    if out.resolve() == args.runs.resolve():
+        raise SystemExit("scores must go to a folder other than the predictions")
+    from evaluation.overnight import scoring
+    sources = {}
+    config = {"scorer": SCORER, "equivalence": args.equivalence, "repo_commit": repo_commit(),
+              "source_runs": str(args.runs.resolve()),
+              **({"judge": scoring.JUDGE, "judge_revision": scoring.JUDGE_REV} if args.equivalence == "bem" else {})}
+    with tracking(f"{out.name}/score", out, config, group=f"bench-{args.runs.name}", job_type="score") as run:
         for path in sorted(args.runs.rglob("predictions.jsonl")):
+            rel = path.parent.relative_to(args.runs)
+            dest = out / rel
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            sources[str(rel)] = digest
+            if (dest / "metrics.json").exists() and json.loads((dest / "metrics.json").read_text()).get(
+                    "source_sha256") == digest:
+                continue
             rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-            old = path.with_name("metrics.json")
-            if any("judge" in r for r in rows):
-                judged_by = json.loads(old.read_text()).get("judge_model", "unknown") if old.exists() else "unknown"
-                verdicts = [{"family": r["family"], "query": r["query"], "judge": r["judge"]} for r in rows]
-                _write_rows(path.with_name(f"judge-{_slug(judged_by)}.jsonl"), verdicts)
-                path.with_name(f"metrics-judge-{_slug(judged_by)}.json").write_text(json.dumps(
-                    {"judge_model": judged_by, **summarize(rows, ("judge",))}, indent=2) + "\n", encoding="utf-8")
-            for r in rows:
-                r.pop("judge", None)
-                r.pop("evidence_correct", None)
-                r.update(deterministic(r["prediction"], r["gold"]))
-            _write_rows(path, rows)
-            metrics = {"dataset": rows[0]["dataset"], "method": rows[0]["method"], "scorer": "deterministic",
-                       **summarize(rows)}
-            old.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
-            log_scores(run, f"{metrics['dataset']}/{metrics['method']}",
-                       {f: {k: metrics[f][k] for k in ("hits", "n", "rate")} for f in SCORES})
-            print(f"{metrics['dataset']}/{metrics['method']}: match {metrics['match']['rate']:.3f}, "
-                  f"exact {metrics['exact']['rate']:.3f}, f1 {metrics['f1']['rate']:.3f}", flush=True)
+            if args.equivalence == "bem" and judge is None and any(scoring.deterministic(r)[0] is None for r in rows):
+                judge = scoring.Equivalence(args.device)
+            scored = answer_scores(rows, judge if args.equivalence == "bem" else None)
+            dest.mkdir(parents=True, exist_ok=True)
+            _write_rows(dest / "scores.jsonl", scored)
+            metrics = {"dataset": rows[0]["dataset"], "method": rows[0]["method"], "scorer": SCORER,
+                       "equivalence": args.equivalence, "source_sha256": digest, **answer_metrics(scored),
+                       "strings": summarize(scored)}
+            (dest / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+            if (path.parent.parent / "config.json").exists():
+                (dest.parent / "config.json").write_text((path.parent.parent / "config.json").read_text())
+            a = metrics["answer"]["all"]
+            log_scores(run, str(rel), {"answer": {"hits": a["hits"], "n": a["n"], "rate": a["rate"]}})
+            print(f"{rel}: answer {a['rate']:.3f} (coverage {metrics['coverage']:.2f}), "
+                  f"match {metrics['strings']['match']['rate']:.3f}", flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scorer_config.json").write_text(json.dumps({**config, "sources_sha256": sources}, indent=2) + "\n")
+    return out
 
 
 def judge(args, generate=None):
-    """Auxiliary LLM verdicts (not part of the evaluation), one file per judge model."""
+    """Auxiliary LLM verdicts (not part of the evaluation), in their own folder per judge model."""
     name = _slug(args.model)
+    out = args.output or args.runs.parent / f"{args.runs.name}-judge-{name}"
     todo = []
     for path in sorted(args.runs.rglob("predictions.jsonl")):
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        out = path.with_name(f"judge-{name}.jsonl")
-        done = {(v["family"], v["query"]) for v in map(json.loads, out.read_text().splitlines())} if out.exists() else set()
+        dest = out / path.parent.relative_to(args.runs) / "judge.jsonl"
+        done = {(v["family"], v["query"]) for v in map(json.loads, dest.read_text().splitlines())} if dest.exists() else set()
         if done != {(r["family"], r["query"]) for r in rows}:
-            todo.append((path, rows))
+            todo.append((dest, rows))
     if not todo:
         print("judge: nothing to do", flush=True)
         return
     if generate is None:
         from sook.llm import Generator
         generate = Generator(args.model, args.revision, args.backend, args.max_model_len)
-    tag = args.runs.name
-    with tracking(f"{tag}/judge-{name}", args.runs, {"judge_model": args.model, "files": len(todo)},
-                  group=f"bench-{tag}", job_type="judge") as run, \
+    with tracking(f"{out.name}/judge", out, {"judge_model": args.model, "files": len(todo)},
+                  group=f"bench-{args.runs.name}", job_type="judge") as run, \
             progress(sum(len(rows) for _, rows in todo), f"judge {name}", "answer") as bar:
-        for path, rows in todo:
-            if bar is not None:
-                bar.set_postfix(file=f"{rows[0]['dataset']}/{rows[0]['method']}")
+        for dest, rows in todo:
             prompts = [JUDGE.format(question=r["question"], answer=" / ".join(r["gold"]), response=r["prediction"])
                        for r in rows]
-            verdicts = [{"family": r["family"], "query": r["query"], "judge": v.strip().lower().startswith("yes")}
+            verdicts = [{"family": r["family"], "query": r["query"], "kind": r["kind"],
+                         "judge": v.strip().lower().startswith("yes")}
                         for r, v in zip(rows, generate(prompts, 4, bar=bar), strict=True)]
-            _write_rows(path.with_name(f"judge-{name}.jsonl"), verdicts)
-            judged = [{**r, "judge": v["judge"]} for r, v in zip(rows, verdicts, strict=True)]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _write_rows(dest, verdicts)
             metrics = {"judge_model": args.model, "judge_commit": getattr(generate, "commit", None),
-                       **summarize(judged, ("judge",))}
-            path.with_name(f"metrics-judge-{name}.json").write_text(json.dumps(metrics, indent=2) + "\n",
-                                                                     encoding="utf-8")
-            log_scores(run, f"{rows[0]['dataset']}/{rows[0]['method']}/judge-{name}",
+                       **summarize(verdicts, ("judge",))}
+            (dest.parent / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+            log_scores(run, f"{rows[0]['dataset']}/{rows[0]['method']}",
                        {"judge": {k: metrics["judge"][k] for k in ("hits", "n", "rate")}})
 
 
 COLUMNS = {
-    "results": ["dataset", "method", "match", "match_ci_low", "match_ci_high", "exact", "f1", "questions", "cases"],
-    "by_kind": ["dataset", "method", "kind", "n", "match", "exact", "f1"],
-    "comparisons": ["dataset", "versus", "delta", "ci_low", "ci_high", "sign_flip_p", "cases_better", "cases_worse"],
-    "judge_auxiliary": ["dataset", "method", "judge_model", "judge", "judge_ci_low", "judge_ci_high"],
+    "results": ["dataset", "method", "answer", "answer_ci_low", "answer_ci_high", "coverage", "answerable",
+                "false_abstention", "correct_abstention", "historical", "updated", "paired_temporal",
+                "match", "exact", "f1", "questions", "cases"],
+    "by_kind": ["dataset", "method", "kind", "n", "answer", "match"],
+    "comparisons": ["dataset", "versus", "field", "delta_macro", "ci_low", "ci_high", "delta_micro",
+                    "micro_ci_low", "micro_ci_high", "sign_flip_p", "holm_p", "noninferior_5pp",
+                    "cases_better", "cases_worse"],
 }
+ESTIMANDS = ("answer", "answerable", "answerable/explicit_abstention_rate", "abstention", "historical", "updated",
+             "paired_temporal")
+
+
+def _rate(groups, name):
+    g = groups.get(name)
+    return None if not g or g.get("rate") is None else g["rate"]
+
+
+def _fmt(value):
+    return "N/A" if value is None else f"{value:.3f}"
 
 
 def summary(args):
+    """Tables from a scored folder (see `score`). Question-micro rates with case-bootstrap intervals;
+    method contrasts give both the case-macro delta (sign-flip tested, Holm-adjusted over every
+    contrast in the report) and the question-micro delta."""
+    config = json.loads((args.runs / "scorer_config.json").read_text())
     tables = {name: [] for name in COLUMNS}
+    contrasts = []
     print("# Public-benchmark results\n")
-    print("Scores are deterministic (no LLM judge): `match` = normalized reference contained in the answer, "
-          "`exact` = normalized exact match, `f1` = best token F1. Intervals resample whole cases.\n")
+    print(f"Scorer {config['scorer']} (equivalence: {config['equivalence']}), repository {config['repo_commit']}. "
+          "`answer` = answer correctness by dataset rules (and the BEM classifier where rules cannot decide), "
+          "question-micro with a 95% case bootstrap; `coverage` = share decided. False abstention = refusals on "
+          "answerable questions; correct abstention = accuracy on labelled unanswerable questions. "
+          "match/exact/f1 are auxiliary string scores. Evidence accuracy: N/A (no gold evidence ids).\n")
     for dataset_dir in sorted(p for p in args.runs.iterdir() if p.is_dir() and p.name in LOADERS):
         dataset = dataset_dir.name
-        config = json.loads((dataset_dir / "config.json").read_text()) if (dataset_dir / "config.json").exists() else {}
+        run_config = json.loads((dataset_dir / "config.json").read_text()) if (dataset_dir / "config.json").exists() else {}
         metrics = {p.parent.name: json.loads(p.read_text()) for p in dataset_dir.glob("*/metrics.json")}
-        stale = sorted(m for m, v in metrics.items() if v.get("scorer") != "deterministic")
-        if stale:
-            raise SystemExit(f"{dataset}: {', '.join(stale)} not scored yet: run `bench_qa score --runs {args.runs}`")
         if not metrics:
             continue
+        stale = sorted(m for m, v in metrics.items() if v.get("scorer") != config["scorer"])
+        if stale:
+            raise SystemExit(f"{dataset}: {', '.join(stale)} scored by another scorer version")
         print(f"## {dataset}\n")
-        print(f"model {config.get('model')} ({config.get('commit')}), {config.get('cases')} cases, "
-              f"{config.get('questions')} questions, sampling {json.dumps(config.get('sampling'))}, "
-              f"truncated prompts {config.get('truncated_prompts')}\n")
-        first = next(iter(metrics.values()))
-        kinds = sorted({k for m in metrics.values() for k in m["by_kind"]})
-        print("| method | match [95% CI, by case] | exact | f1 | "
-              + " | ".join(f"{k} (n={first['by_kind'].get(k, {}).get('n', '?')})" for k in kinds) + " |")
-        print("|---" * (4 + len(kinds)) + "|")
+        print(f"model {run_config.get('model')} (model revision {run_config.get('model_commit', run_config.get('commit'))}, "
+              f"repository {run_config.get('repo_commit', 'not recorded')}), {run_config.get('cases')} cases, "
+              f"{run_config.get('questions')} questions, sampling {json.dumps(run_config.get('sampling'))}\n")
         order = [m for m in mq.METHODS if m in metrics]
+        print("| method | answer [95% CI] | coverage | answerable | false abstention | correct abstention | "
+              "historical | updated | paired | match | exact | f1 |")
+        print("|---" * 12 + "|")
         for method in order:
             m = metrics[method]
-            j = m["match"]
-            print(f"| {method} | {j['rate']:.3f} [{j['ci95'][0]:.3f}, {j['ci95'][1]:.3f}] | {m['exact']['rate']:.3f} | "
-                  f"{m['f1']['rate']:.3f} | "
-                  + " | ".join(f"{m['by_kind'][k]['match']:.3f}" if k in m["by_kind"] else "–" for k in kinds) + " |")
-            tables["results"].append([dataset, method, j["rate"], *j["ci95"], m["exact"]["rate"], m["f1"]["rate"],
-                                      m["questions"], m["cases"]])
-            tables["by_kind"] += [[dataset, method, k, v["n"], v["match"], v["exact"], v["f1"]]
-                                  for k, v in m["by_kind"].items()]
+            g = m["answer"]
+            a = g["all"]
+            row = [_rate(g, name) for name in ESTIMANDS[1:]]
+            print(f"| {method} | {a['rate']:.3f} [{a['ci95'][0]:.3f}, {a['ci95'][1]:.3f}] | {m['coverage']:.2f} | "
+                  + " | ".join(map(_fmt, row)) + " | "
+                  + " | ".join(f"{m['strings'][f]['rate']:.3f}" for f in SCORES) + " |")
+            tables["results"].append([dataset, method, a["rate"], *a["ci95"], m["coverage"], *row,
+                                      *(m["strings"][f]["rate"] for f in SCORES), m["strings"]["questions"],
+                                      m["strings"]["cases"]])
+            tables["by_kind"] += [[dataset, method, k[5:], v["n"], v["rate"], m["strings"]["by_kind"].get(k[5:], {}).get("match")]
+                                  for k, v in g.items() if k.startswith("kind/")]
         if "mem_bitemporal" in metrics:
-            print("\nmem_bitemporal minus each method, `match` per case (sign-flip over cases):\n")
-            ours = (dataset_dir / "mem_bitemporal/predictions.jsonl", "mem_bitemporal")
+            field = "answer_correct" if all(metrics[m]["coverage"] == 1 for m in order) else "match"
+            ours = (dataset_dir / "mem_bitemporal/scores.jsonl", "mem_bitemporal")
             for method in order:
                 if method != "mem_bitemporal":
-                    r = compare(ours, (dataset_dir / method / "predictions.jsonl", method), field="match")
-                    print(f"- vs {method}: {r['delta']:+.3f} [{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}], "
-                          f"p={r['sign_flip_p']:.2g}, {r['a_better']}/{r['b_better']} cases better/worse")
-                    tables["comparisons"].append([dataset, method, r["delta"], *r["ci95"], r["sign_flip_p"],
-                                                  r["a_better"], r["b_better"]])
-        judged = sorted(dataset_dir.glob("*/metrics-judge-*.json"))
-        if judged:
-            print("\nAuxiliary only (not used for conclusions): LLM judge verdicts.\n")
-            for p in judged:
-                m = json.loads(p.read_text())
-                j = m["judge"]
-                print(f"- {p.parent.name}, judge {m['judge_model']}: {j['rate']:.3f} [{j['ci95'][0]:.3f}, {j['ci95'][1]:.3f}]")
-                tables["judge_auxiliary"].append([dataset, p.parent.name, m["judge_model"], j["rate"], *j["ci95"]])
+                    r = compare(ours, (dataset_dir / method / "scores.jsonl", method), field=field)
+                    contrasts.append((dataset, method, field, r))
         print()
-    tag = args.runs.name
-    # One results run per model, updated in place by later summaries (same id).
-    with tracking(f"{tag}/results", args.runs, {"runs": str(args.runs), "scorer": "deterministic"},
-                  group=f"bench-{tag}", job_type="results",
-                  id="results-" + re.sub(r"[^A-Za-z0-9_-]", "-", tag), resume="allow") as run:
+    adjusted = holm({(d, m): r["sign_flip_p"] for d, m, _, r in contrasts})
+    if contrasts:
+        print("## mem_bitemporal minus each method\n")
+        print(f"{len(contrasts)} contrasts, Holm-adjusted together. Macro = mean of per-case differences (tested); "
+              "micro = pooled question difference. Non-inferiority (H2, vs mem_latest): lower macro bound > −0.05.\n")
+        print("| dataset | versus | field | macro Δ [95% CI] | micro Δ [95% CI] | sign-flip p | Holm p | cases +/− |")
+        print("|---|---|---|---|---|---|---|---|")
+    for d, m, field, r in contrasts:
+        ni = noninferior(r, .05) if m == "mem_latest" else None
+        print(f"| {d} | {m} | {field} | {r['delta']:+.3f} [{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}] | "
+              f"{r['delta_micro']:+.3f} [{r['ci95_micro'][0]:+.3f}, {r['ci95_micro'][1]:+.3f}] | "
+              f"{r['sign_flip_p']:.2g} | {adjusted[d, m]:.2g} | {r['a_better']}/{r['b_better']}"
+              + ("" if ni is None else f" (non-inferior at 5pp: {'yes' if ni else 'no'})") + " |")
+        tables["comparisons"].append([d, m, field, r["delta"], *r["ci95"], r["delta_micro"], *r["ci95_micro"],
+                                      r["sign_flip_p"], adjusted[d, m], ni, r["a_better"], r["b_better"]])
+    # One results run per scored folder: its name carries the scorer version and equivalence mode.
+    with tracking(f"{args.runs.name}/results", args.runs, config, group=f"bench-{args.runs.name}", job_type="results",
+                  id="results-" + _sha(str(args.runs.resolve()) + config["scorer"]), resume="allow") as run:
         if run is not None and tables["results"]:
             import wandb
             run.log({name: wandb.Table(columns=COLUMNS[name], data=rows) for name, rows in tables.items()})
-            run.summary.update({f"{d}/{m}/match": rate for d, m, rate, *_ in tables["results"]})
+            run.summary.update({f"{d}/{m}/answer": rate for d, m, rate, *_ in tables["results"]})
 
 
 def shape(value, depth=0):
@@ -538,10 +646,15 @@ def parse(argv=None):
     a.add_argument("--answer-tokens", type=int, default=96)
     a.add_argument("--extract-tokens", type=int, default=1024)
     a.add_argument("--budget", type=int, help="one budget for full, rag and memory prompts (equal-budget runs)")
-    c = commands.add_parser("score", help="deterministic scores (match, exact, f1) for every predictions file")
+    c = commands.add_parser("score", help="answer correctness and string scores into a separate folder")
     c.add_argument("--runs", type=Path, required=True)
+    c.add_argument("--output", type=Path, help="default: <runs>-scored-<scorer>-<equivalence> beside the runs")
+    c.add_argument("--equivalence", choices=("bem", "none"), default="bem",
+                   help="what rules cannot decide: the pinned BEM classifier, or leave undecided")
+    c.add_argument("--device", default="cpu")
     j = commands.add_parser("judge", parents=[model], help="auxiliary LLM verdicts, not part of the evaluation")
     j.add_argument("--runs", type=Path, required=True)
+    j.add_argument("--output", type=Path)
     s = commands.add_parser("summary")
     s.add_argument("--runs", type=Path, required=True)
     i = commands.add_parser("inspect", help="print the first raw row of each file of a dataset")

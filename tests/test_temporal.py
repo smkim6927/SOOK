@@ -400,3 +400,31 @@ class DataSetupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareIntegrityTests(unittest.TestCase):
+    def write(self, path, rows):
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_same_counts_different_questions_are_refused_and_estimands_differ(self):
+        import tempfile
+        from evaluation.compare import compare, holm
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.jsonl", Path(tmp) / "b.jsonl"
+            # case A: 1 question right for a; case B: 10 questions, all wrong for both
+            rows_a = [{"method": "x", "family": "A", "query": "q0", "ok": True}] + \
+                     [{"method": "x", "family": "B", "query": f"q{i}", "ok": False} for i in range(10)]
+            rows_b = [dict(r, method="y", ok=False) for r in rows_a]
+            self.write(a, rows_a)
+            self.write(b, rows_b)
+            r = compare((a, "x"), (b, "y"), field="ok")
+            self.assertAlmostEqual(r["delta"], .5)            # case-macro
+            self.assertAlmostEqual(r["delta_micro"], 1 / 11)  # question-micro
+            self.write(b, [dict(r, query=r["query"] + "'") for r in rows_b])  # same counts, other ids
+            with self.assertRaises(ValueError):
+                compare((a, "x"), (b, "y"), field="ok")
+            self.write(b, [dict(r, gold=["other"]) for r in rows_b])
+            self.write(a, [dict(r, gold=["ref"]) for r in rows_a])
+            with self.assertRaises(ValueError):               # same ids, different reference answers
+                compare((a, "x"), (b, "y"), field="ok")
+        self.assertEqual(holm({"p1": .01, "p2": .04, "p3": .03}), {"p1": .03, "p3": .06, "p2": .06})

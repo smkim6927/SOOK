@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import shutil
 from pathlib import Path
 import re
 import tempfile
@@ -141,23 +142,27 @@ class HarnessTests(unittest.TestCase):
             bench_qa.answer(bench_qa.parse(["answer", "--dataset", "memconflict", "--output", str(run)]), Stub())
             rerun = json.loads((run / "memconflict/config.json").read_text())
             self.assertEqual((rerun["facts"], rerun["dense"]["chunks"]), (config["facts"], 3))  # kept across reruns
-            bench_qa.score(bench_qa.parse(["score", "--runs", str(run)]))
-            bench_qa.judge(bench_qa.parse(["judge", "--runs", str(run), "--model", "stub/judge"]), Stub())
+            before = {p: p.read_bytes() for p in run.rglob("*") if p.is_file()}
+            scored = run.parent / (run.name + "-scored")
+            bench_qa.score(bench_qa.parse(["score", "--runs", str(run), "--output", str(scored), "--equivalence", "none"]))
+            bench_qa.judge(bench_qa.parse(["judge", "--runs", str(run), "--model", "stub/judge",
+                                           "--output", str(run.parent / (run.name + "-judge"))]), Stub())
+            self.assertEqual({p: p.read_bytes() for p in run.rglob("*") if p.is_file()}, before)  # inputs untouched
             rows = {m: [json.loads(line) for line in
-                        (run / "memconflict" / m / "predictions.jsonl").read_text().splitlines()] for m in mq.METHODS}
+                        (scored / "memconflict" / m / "scores.jsonl").read_text().splitlines()] for m in mq.METHODS}
             self.assertEqual([r["match"] for r in rows["mem_latest"]], [True, True])
-            self.assertTrue(all("judge" not in r for r in rows["mem_latest"]))  # verdicts live beside, not inside
-            verdicts = (run / "memconflict/mem_latest/judge-stub-judge.jsonl").read_text().splitlines()
-            self.assertEqual([json.loads(v)["judge"] for v in verdicts], [True, True])
+            self.assertTrue(all(r["evidence_correct"] is None for r in rows["mem_latest"]))  # N/A, not copied
             self.assertTrue(all(r["family"] == "c1" for r in rows["full"]))
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                bench_qa.summary(bench_qa.parse(["summary", "--runs", str(run)]))
+                bench_qa.summary(bench_qa.parse(["summary", "--runs", str(scored)]))
             self.assertIn("| mem_bitemporal |", out.getvalue())
-            self.assertIn("vs mem_latest", out.getvalue())
-            self.assertIn("Auxiliary only", out.getvalue())
-            metrics = json.loads((run / "memconflict/full/metrics.json").read_text())
-            self.assertEqual((metrics["questions"], metrics["scorer"]), (2, "deterministic"))
+            self.assertIn("| memconflict | mem_latest | answer_correct |", out.getvalue())
+            self.assertIn("non-inferior at 5pp", out.getvalue())
+            metrics = json.loads((scored / "memconflict/full/metrics.json").read_text())
+            self.assertEqual((metrics["strings"]["questions"], metrics["scorer"]), (2, bench_qa.SCORER))
+            shutil.rmtree(scored)
+            shutil.rmtree(run.parent / (run.name + "-judge"))
 
     def test_reruns_follow_ids_and_settings(self):
         c = case(["user residence is Darwin.", "user residence is Melbourne."],
@@ -173,22 +178,27 @@ class HarnessTests(unittest.TestCase):
             self.assertEqual(json.loads((run / "memconflict/rag/settings.json").read_text())["budget"], 50)
             self.assertEqual(json.loads((run / "memconflict/full/settings.json").read_text())["budget"], 28000)
 
-    def test_legacy_judge_rows_move_out_of_predictions(self):
+    def test_score_leaves_archives_alone_and_scores_abstention(self):
+        def row(kind, gold, prediction, query):
+            return {"dataset": "longmemeval", "method": "full", "family": query, "query": query, "kind": kind,
+                    "question": "?", "gold": [gold], "prediction": prediction, "judge": True, "evidence_correct": True}
+        rows = [row("temporal-reasoning", "$800", "You do not know.", "a"),           # answerable refusal
+                row("temporal-reasoning/abstention", "unknown", "I do not know.", "b"),  # correct abstention
+                row("single-session-user", "Paris", "Paris", "c")]
         with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp)
-            d = run / "atoke/full"
-            d.mkdir(parents=True)
-            row = {"dataset": "atoke", "method": "full", "family": "c", "query": "q", "kind": "k", "question": "?",
-                   "gold": ["Paris"], "prediction": "It is Paris.", "match": True, "judge": False,
-                   "evidence_correct": False}
-            (d / "predictions.jsonl").write_text(json.dumps(row) + "\n")
-            (d / "metrics.json").write_text(json.dumps({"judge_model": "Qwen/Qwen3-8B"}))
-            bench_qa.score(bench_qa.parse(["score", "--runs", str(run)]))
-            new = json.loads((d / "predictions.jsonl").read_text())
-            self.assertNotIn("judge", new)
-            self.assertNotIn("evidence_correct", new)
-            self.assertEqual((new["match"], new["exact"], round(new["f1"], 3)), (True, False, 0.5))  # 3 tokens vs 1
-            self.assertFalse(json.loads((d / "judge-Qwen-Qwen3-8B.jsonl").read_text())["judge"])
+            run = Path(tmp) / "run"
+            (run / "longmemeval/full").mkdir(parents=True)
+            path = run / "longmemeval/full/predictions.jsonl"
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            original = path.read_bytes()
+            out = bench_qa.score(bench_qa.parse(["score", "--runs", str(run), "--equivalence", "none"]))
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(out.name, f"run-scored-{bench_qa.SCORER}-none")
+            scores = {r["query"]: r for r in map(json.loads, (out / "longmemeval/full/scores.jsonl").read_text().splitlines())}
+            self.assertEqual([scores[q]["answer_correct"] for q in "abc"], [False, True, True])
+            groups = json.loads((out / "longmemeval/full/metrics.json").read_text())["answer"]
+            self.assertEqual((groups["answerable"]["rate"], groups["abstention"]["rate"]), (.5, 1.))
+            self.assertEqual(groups["answerable/explicit_abstention_rate"]["rate"], .5)  # false abstention
 
 
 class ExtractionTests(unittest.TestCase):
@@ -211,11 +221,20 @@ class ExtractionTests(unittest.TestCase):
 
 
 class ScoreTests(unittest.TestCase):
-    def test_deterministic_scores(self):
-        self.assertEqual(bench_qa.deterministic("The answer is Paris", ["paris"]),
+    def test_string_scores(self):
+        self.assertEqual(bench_qa.string_scores("The answer is Paris", ["paris"]),
                          {"match": True, "exact": False, "f1": 0.5})
         self.assertTrue(bench_qa.exact("Paris.", ["paris"]))
         self.assertEqual(bench_qa.token_f1("", ["paris"]), 0.)
+
+    def test_match_false_positives_of_substring_matching(self):
+        for gold, prediction in [("10", "100"), ("Paris", "Not Paris"), ("Yes", "Yesterday"),
+                                 ("France", "Germany, not France"), ("2020", "2020 or 2021"), ("3", "-3"),
+                                 ("Paris", "I don't know whether Paris")]:
+            self.assertFalse(bench_qa.matches(prediction, [gold]), (gold, prediction))
+        self.assertTrue(bench_qa.matches("It was 3.5 percent", ["3.5"]))
+        self.assertTrue(bench_qa.matches("He joined the Belarus national football team.",
+                                         ["Belarus national football team"]))
 
 
 if __name__ == "__main__":

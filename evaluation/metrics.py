@@ -17,16 +17,25 @@ def groups(rows, field):
 
 
 def summarize(rows):
+    """Metrics without an `answer` in their name are evidence-based: they score whether the selected
+    record is the gold record (`evidence_correct`), not whether the answer string is right. The
+    `*_answer_*` variants score `answer_correct`, so a right answer from the wrong version shows up
+    as the gap between the two. `stateful_switching_accuracy` (= `switch_triplet_accuracy`) asks that
+    three independent queries (current, past, current) are all right; for selectors that keep no
+    state between queries it is a triplet consistency score, not evidence of a state transition."""
     def accuracy(subset):
         return rate(r["evidence_correct"] for r in subset)
+
+    def answer(subset):
+        return rate(r["answer_correct"] for r in subset)
 
     switches = list(groups(rows, "switch"))
     pairs = list(groups(rows, "pair"))
     valid_pairs = list(groups(rows, "valid_pair"))
     if any(len(g) != 3 for g in switches) or any(len(g) != 2 for g in pairs + valid_pairs):
         raise ValueError("evaluation contains a partial switching or bitemporal group")
-    def joint(group):
-        return all(row["evidence_correct"] for row in group)
+    def joint(group, field="evidence_correct"):
+        return all(row[field] for row in group)
 
     by_factor = {f"factor:{name}": accuracy(r for r in rows if r["factor"] == name)
                  for name in sorted({r["factor"] for r in rows})}
@@ -43,6 +52,12 @@ def summarize(rows):
         "over_suppression": rate(g[0]["evidence_correct"] and g[2]["evidence_correct"] and not g[1]["evidence_correct"]
                                  for g in switches if g[1]["reactivation"]),
         "stateful_switching_accuracy": rate(joint(g) for g in switches),
+        "switch_triplet_accuracy": rate(joint(g) for g in switches),
+        "current_answer_accuracy": answer(r for r in rows if r["kind"] == "current"),
+        "historical_answer_recall": answer(r for r in rows if r["kind"] == "historical"),
+        "revision_answer_accuracy": answer(r for r in rows if r["kind"] == "revision"),
+        "abstention_answer_accuracy": answer(r for r in rows if r["kind"] == "unknown"),
+        "bitemporal_paired_answer_accuracy": rate(joint(g, "answer_correct") for g in pairs),
         "bitemporal_paired_accuracy": rate(joint(g) for g in pairs),
         "temporal_conflict_paired_accuracy": rate(joint(g) for g in valid_pairs),
         "bitemporal_changed": rate(joint(g) for g in pairs if g[0]["gold"] != g[1]["gold"]),
