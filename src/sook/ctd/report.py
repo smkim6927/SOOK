@@ -2,8 +2,10 @@
 
   python -m sook.ctd.report RUNS_FOLDER > table.md
 
-One row per run folder with eval/*/metrics.json: encoder, representation, interaction, seed,
-parameters (interaction head / total), then per split the hybrid joint exact match and the neural
+One row per run folder with eval/*/metrics.json: encoder, representation, interaction, training
+budget (cases per split x epochs; "all" = every case), parameters (interaction head / total; the
+interaction modules are not matched across kinds, so read scores with them), then per split the
+hybrid joint exact match and the neural
 joint version accuracy, and a second table with calibration (temperature ECE, AURC) and the
 dependence check (observed JVA minus the independent and component references).
 """
@@ -22,9 +24,9 @@ def main(argv=None):
     print(f"# CTD runs in {args.runs}\n")
     print("Joint exact match (hybrid: decisions executed from the predicted versions) / joint version accuracy "
           "(neural). Values are fractions.\n")
-    print("| run | encoder | repr. | interaction | pretrain | set pref. | params (head/total) | "
+    print("| run | encoder | repr. | interaction | pretrain | set pref. | budget | params (head/total) | "
           + " | ".join(SPLITS) + " |")
-    print("|" + "---|" * (7 + len(SPLITS)))
+    print("|" + "---|" * (8 + len(SPLITS)))
     extra = []
     for run in runs:
         config = json.loads((run / "config.json").read_text())
@@ -44,9 +46,10 @@ def main(argv=None):
                               dep["excess_over_component"], m["extended"]["complete_evidence_recall"],
                               m["neural"]["d1_label_accuracy"]))
         params = prov.get("parameters", {})
+        budget = f"{config.get('limit') or 'all'} x {config['epochs']}"
         print(f"| {run.name} | {prov['encoder']} | {config['representation']} | {config['interaction']} | "
-              f"{config['pretrain_epochs']} | {config['set_preference']} | {params.get('interaction')}/{params.get('total')} | "
-              + " | ".join(cells) + " |")
+              f"{config['pretrain_epochs']} | {config['set_preference']} | {budget} | "
+              f"{params.get('interaction')}/{params.get('total')} | " + " | ".join(cells) + " |")
     print("\n| run | split | ECE (temperature, 10 bins) | AURC | JVA - independent ref. | JVA - component ref. | "
           "complete evidence recall | D1 label acc. (neural) |")
     print("|---|---|---|---|---|---|---|---|")

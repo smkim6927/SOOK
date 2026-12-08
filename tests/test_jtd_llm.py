@@ -102,6 +102,29 @@ class RunnerTests(unittest.TestCase):
         self.assertLess(result["extract"]["transcription"]["events.date"]["rate"], 1.0)
         self.assertEqual(result["extract_oracle_anchor"]["joint"]["rate"], 1.0)
 
+    def test_clause_errors_are_classified_and_the_oracle_clause_restores_them(self):
+        def misread(case, prompt):
+            obj = transcribe(case["input"])
+            for r in obj["rules"]:
+                r["lenity"] = None                                   # every lenity clause left out
+                for v in r["versions"]:
+                    if v["clause"] and v["clause"].get("type") == "transitional":
+                        v["clause"] = {**v["clause"], "events": v["clause"]["events"][:1]}  # an event dropped
+                    elif v["clause"] is None:
+                        v["clause"] = {"id": "X99", "type": "exemption", "rule": r["id"]}   # one made up
+            return json.dumps(obj)
+        result = self.run_with(misread, ["extract"])
+        errors = result["extract"]["transcription_errors"]
+        gold = [(r["lenity"], v["clause"]) for c in self.cases for r in c["input"]["rules"] for v in r["versions"]]
+        lenity = sum(1 for c in self.cases for r in c["input"]["rules"] if r["lenity"])
+        self.assertEqual(errors.get("rules.lenity", {}).get("missing", 0), lenity)
+        self.assertEqual(errors["versions.clause"]["spurious"], sum(cl is None for _, cl in gold))
+        self.assertTrue(any(k.startswith("wrong:") for k in errors["versions.clause"]))
+        self.assertLess(result["extract"]["joint"]["rate"], 1.0)
+        self.assertEqual(result["extract_oracle_clause"]["joint"]["rate"], 1.0)
+        self.assertEqual(result["extract_oracle_clause"]["execute_errors"], 0)
+        self.assertTrue(all(isinstance(n, int) for n in result["extract"]["execute_error_types"].values()))
+
     def test_schema_and_reply_parsing(self):
         self.assertEqual(jtd_llm.last_json('a {"x": 1} b {"y": {"z": 2}} c'), {"y": {"z": 2}})
         self.assertIsNone(jtd_llm.last_json("no json [1, 2]"))

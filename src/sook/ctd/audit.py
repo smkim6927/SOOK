@@ -168,7 +168,9 @@ def audit(cases, lang="en", probe=None):
     for case in cases:
         texts = item_texts(case["nl"][lang])
         base = observe(case["input"], texts)
-        base_view, base_out = view(base), None
+        base_view = view(base)
+        base_out = probe(load_examples([case], lang=lang)[0])
+        base_all = None
         for name, (data, edited) in future_edits(case, lang).items():
             row = out[name]
             row["cases"] += 1
@@ -177,7 +179,6 @@ def audit(cases, lang="en", probe=None):
             except ValueError:          # e.g. a hidden reference that forms a cycle breaks the featuriser
                 changed = True
             if not changed:
-                base_out = base_out or probe(load_examples([case], lang=lang)[0])
                 seen = observe(data, edited)
                 mine = Example(case["case_id"], case["family_id"], case["split"], seen, targets(case, seen))
                 changed = not same(probe(mine), base_out)
@@ -186,7 +187,9 @@ def audit(cases, lang="en", probe=None):
                 if len(row["examples"]) < 5:
                     row["examples"].append(case["case_id"])
             try:
-                row["visible_in_all"] += view(observe(data, edited, "all")) != view(observe(case["input"], texts, "all"))
+                if base_all is None:
+                    base_all = view(observe(case["input"], texts, "all"))
+                row["visible_in_all"] += view(observe(data, edited, "all")) != base_all
             except ValueError:
                 row["visible_in_all"] += 1
         row = out["gold"]
@@ -194,7 +197,7 @@ def audit(cases, lang="en", probe=None):
         bad = poison_gold(case)
         ex = load_examples([case], lang=lang)[0]
         mine = load_examples([bad], lang=lang)[0]
-        changed = view(mine.observed) != base_view or not same(probe(mine), probe(ex))
+        changed = view(mine.observed) != base_view or not same(probe(mine), base_out)
         row["visible_in_all"] += mine.target != ex.target   # the targets do change
         if changed:
             row["changed"] += 1

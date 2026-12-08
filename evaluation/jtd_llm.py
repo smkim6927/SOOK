@@ -8,13 +8,19 @@ Modes (one generation per case and mode):
            prediction (T0)
   cot      the same, reasoning first and the JSON object last (T1)
   extract  the model only transcribes the case into the structured view (EXTRACT); the resolver
-           executes the transcription (T3). Scored as two conditions: `extract` as transcribed, and
+           executes the transcription (T3). Scored as three conditions: `extract` as transcribed;
            `extract_oracle_anchor` with each rule's anchor event, that event's record and the date
            corrections of that event taken from the gold structure, which separates reading the
-           anchor from reading everything else.
+           anchor from reading everything else; and `extract_oracle_clause` with every rule's
+           lenity clause and every version's clause (transitional or exemption) taken from the gold
+           structure, which separates reading the clauses from reading the dated records. Oracle
+           conditions use gold and are diagnostics, never baselines.
 
 A reply with no JSON object, a transcription that does not fit the schema, or one the resolver
-cannot execute is an empty prediction (every output wrong) and is counted by cause. Writes
+cannot execute is an empty prediction (every output wrong) and is counted by cause, with the error
+types (schema_error_types, execute_error_types). Transcription errors are split by kind
+(transcription_errors): absent (the record is not transcribed), missing (a clause or lenity clause
+left out), spurious (one added where there is none) and wrong:<field> (both present, a field differs). Writes
 RUN/config.json and, per condition and split, replies.jsonl (reused on a rerun with the same
 model, revision, language, prompts and context length), predictions.jsonl and metrics.json: joint_metrics.summarize, joint exact match by level and
 by k x compound-clause status, and for extract conditions transcription accuracy per field. W&B is
@@ -84,7 +90,8 @@ EXTRACT_NEUTRAL = {  # release v2 (neutral phrasebook, clause operators); same s
         '숫자는 적힌 그대로(8,700 단위 -> 8700, 40% -> 40).'),
 }
 TOKENS = {"direct": 1024, "cot": 4096, "extract": 4096}
-CONDITIONS = {"direct": ("direct",), "cot": ("cot",), "extract": ("extract", "extract_oracle_anchor")}
+CONDITIONS = {"direct": ("direct",), "cot": ("cot",),
+              "extract": ("extract", "extract_oracle_anchor", "extract_oracle_clause")}
 KINDS = {"threshold": "gate", "rate": "rate", "cap": "cap", "clawback": "penalty"}
 FIELDS = {"date": "date", "effective": "effective_from", "value": "value"}
 PARTS = ("facts.base", "events.date", "events.recorded", "rules.kind", "rules.anchor", "rules.lenity", "rules.fact",
@@ -209,6 +216,33 @@ def oracle_anchor(data, gold):
     return out
 
 
+def oracle_clause(data, gold):
+    """`data` with each transcribed rule's lenity clause and each transcribed version's clause from `gold`
+    (records the transcription lacks stay lacking)."""
+    out = copy.deepcopy(data)
+    rules = {r["id"]: r for r in gold["rules"]}
+    versions = {v["id"]: v for r in gold["rules"] for v in r["versions"]}
+    for r in out["rules"]:
+        if r["id"] in rules:
+            r["lenity"] = copy.deepcopy(rules[r["id"]]["lenity"])
+        for v in r["versions"]:
+            if v["id"] in versions:
+                v["clause"] = copy.deepcopy(versions[v["id"]]["clause"])
+    return out
+
+
+def _kind(mine, gold, present):
+    """The kind of a clause transcription error."""
+    if not present:
+        return "absent"
+    if gold is None:
+        return "spurious"
+    if mine is None:
+        return "missing"
+    keys = sorted(k for k in set(mine) | set(gold) if mine.get(k) != gold.get(k))
+    return "wrong:" + ",".join(keys)
+
+
 def execute(data):
     """Resolver labels for a transcription as a prediction (no confidence: the pipeline has none)."""
     gold = derive(data)
@@ -216,12 +250,19 @@ def execute(data):
 
 
 def transcription(data, gold):
-    """{part: (hits, total)} comparing a transcription with the gold input by id."""
+    """({part: (hits, total)}, extra items, {part: {error kind: count}}) comparing a transcription with
+    the gold input by id (error kinds for the lenity and clause parts, see the module doc)."""
     out = {p: [0, 0] for p in PARTS}
+    errors = {}
 
     def tally(part, ok):
         out[part][0] += bool(ok)
         out[part][1] += 1
+
+    def kind(part, mine, want, present):
+        if not present or mine != want:
+            k = _kind(mine, want, present)
+            errors.setdefault(part, {})[k] = errors.get(part, {}).get(k, 0) + 1
 
     tally("facts.base", data["facts"].get("base") == gold["facts"]["base"])
     events = {e["id"]: e for e in data["events"]}
@@ -236,6 +277,7 @@ def transcription(data, gold):
         tally("rules.kind", mine.get("kind") == r["kind"])
         tally("rules.anchor", mine.get("anchor") == r["anchor"])
         tally("rules.lenity", r["id"] in rules and mine.get("lenity") == r["lenity"])
+        kind("rules.lenity", mine.get("lenity"), r["lenity"], r["id"] in rules)
         if r["kind"] == "gate":
             tally("rules.fact", mine.get("fact") in data["facts"] and data["facts"][mine["fact"]] == gold["facts"][r["fact"]])
         for v in r["versions"]:
@@ -243,6 +285,7 @@ def transcription(data, gold):
             for f in ("promulgated", "effective_from", "value"):
                 tally(f"versions.{f}", got.get(f) == v[f])
             tally("versions.clause", v["id"] in versions and got.get("clause") == v["clause"])
+            kind("versions.clause", got.get("clause"), v["clause"], v["id"] in versions)
     fixes = {c["id"]: c for c in data["corrections"]}
     for c in gold["corrections"]:
         tally("corrections", fixes.get(c["id"]) == c)
@@ -250,7 +293,7 @@ def transcription(data, gold):
     extra = (len(set(events) - {e["id"] for e in gold["events"]})
              + len(set(versions) - {v["id"] for r in gold["rules"] for v in r["versions"]})
              + len(set(fixes) - {c["id"] for c in gold["corrections"]}))
-    return {p: tuple(v) for p, v in out.items() if v[1]}, extra
+    return {p: tuple(v) for p, v in out.items() if v[1]}, extra, errors
 
 
 def predictions(cases, replies, mode):
@@ -269,10 +312,11 @@ def predictions(cases, replies, mode):
             for cond in CONDITIONS[mode]:
                 out[cond][1][cid] = {"parsed": obj is not None, "schema": str(exc)}
             continue
-        parts, extra = transcription(data, case["input"])
-        for cond, used in (("extract", data), ("extract_oracle_anchor", oracle_anchor(data, case["input"]))):
+        parts, extra, errors = transcription(data, case["input"])
+        for cond, used in (("extract", data), ("extract_oracle_anchor", oracle_anchor(data, case["input"])),
+                           ("extract_oracle_clause", oracle_clause(data, case["input"]))):
             # the transcription is kept: it is the natural-language track's predicted structure (src/sook/ctd)
-            info = {"parsed": True, "parts": parts, "extra": extra, "transcription": used}
+            info = {"parsed": True, "parts": parts, "extra": extra, "errors": errors, "transcription": used}
             try:
                 out[cond][0][cid] = execute(used)
             except Exception as exc:  # noqa: BLE001  a transcription can break the resolver in many ways
@@ -288,14 +332,33 @@ def metrics(cases, preds, diagnostics):
               "by_order_compound": by_factor(rows, status),
               "unparsed": sum(not d.get("parsed") for d in diagnostics.values()),
               "schema_errors": sum("schema" in d for d in diagnostics.values()),
-              "execute_errors": sum("execute" in d for d in diagnostics.values())}
+              "execute_errors": sum("execute" in d for d in diagnostics.values()),
+              "schema_error_types": _types(d["schema"] for d in diagnostics.values() if "schema" in d),
+              "execute_error_types": _types(d["execute"] for d in diagnostics.values() if "execute" in d)}
     parts = [d["parts"] for d in diagnostics.values() if "parts" in d]
     if parts:
         result["transcription"] = {p: _rate(sum(x[p][0] for x in parts if p in x), sum(x[p][1] for x in parts if p in x))
                                    for p in PARTS}
         result["transcription"]["case_exact"] = _rate(sum(all(h == t for h, t in x.values()) for x in parts), len(cases))
         result["transcription"]["extra_items"] = sum(d.get("extra", 0) for d in diagnostics.values())
+        kinds = {}
+        for d in diagnostics.values():
+            for part, counts in d.get("errors", {}).items():
+                for k, n in counts.items():
+                    kinds.setdefault(part, {})[k] = kinds.get(part, {}).get(k, 0) + n
+        result["transcription_errors"] = {p: dict(sorted(v.items(), key=lambda kv: -kv[1])) for p, v in kinds.items()}
     return rows, result
+
+
+def _types(messages):
+    """{error type: count}: the exception name and the message up to its first quoted value or colon."""
+    out = {}
+    for m in messages:
+        name, _, rest = m.partition(": ")
+        head = rest.split("'")[0].split(":")[0].strip()[:60]
+        key = f"{name}: {head}" if head else name
+        out[key] = out.get(key, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
 
 def _rate(hits, n):
