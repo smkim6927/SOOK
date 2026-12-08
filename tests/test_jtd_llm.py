@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from benchmarks.joint_dependency import logic
 from benchmarks.joint_dependency.generator import generate_split, generate_sweep
 from evaluation import jtd_llm
 
@@ -14,7 +15,8 @@ KIND_NAMES = {v: k for k, v in jtd_llm.KINDS.items()}
 def transcribe(data):
     """A perfect transcription of a case input in the EXTRACT schema."""
     facts = {"requested_amount": data["facts"]["base"], **{k: v for k, v in data["facts"].items() if k != "base"}}
-    clause = lambda c: c and ({"id": c["id"], "type": c["type"], "events": c["events"]} if c["type"] == "transitional"  # noqa: E731
+    clause = lambda c: c and ({"id": c["id"], "type": c["type"], "events": c["events"],  # noqa: E731
+                               **{k: c[k] for k in ("op", "min") if k in c}} if c["type"] == "transitional"
                               else {"id": c["id"], "type": c["type"], "rule": c["rule"]})
     field = {v: k for k, v in jtd_llm.FIELDS.items()}
     return {"facts": facts,
@@ -43,7 +45,7 @@ class Stand:
 
 
 def perfect(case, prompt):
-    if prompt.startswith(jtd_llm.EXTRACT["en"][:40]):
+    if prompt.startswith((jtd_llm.EXTRACT["en"][:40], jtd_llm.EXTRACT_NEUTRAL["en"][:40])):
         return "```json\n" + json.dumps(transcribe(case["input"])) + "\n```"
     g = case["gold"]
     return "Reasoning... {\"draft\": 1}\n" + json.dumps({k: g[k] for k in ("anchors", "versions", "decisions", "propagation",
@@ -53,7 +55,8 @@ def perfect(case, prompt):
 class RunnerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cases = list(generate_split("test_heldout", 12, seed=7)) + list(generate_sweep("order", 2, seed=7))
+        cls.cases = (list(generate_split("test_heldout", 12, seed=7)) + list(generate_sweep("order", 2, seed=7))
+                     + list(logic.generate_sweep("op", 1, seed=7)))  # release v2: neutral text, clause operators
 
     def run_with(self, how, modes):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,7 +77,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_garbage_and_broken_transcriptions_are_counted(self):
         def broken(case, prompt):
-            if prompt.startswith(jtd_llm.EXTRACT["en"][:40]):
+            if prompt.startswith((jtd_llm.EXTRACT["en"][:40], jtd_llm.EXTRACT_NEUTRAL["en"][:40])):
                 obj = transcribe(case["input"])
                 obj["rules"][0]["anchor"] = "E99"  # an event that does not exist
                 return json.dumps(obj)

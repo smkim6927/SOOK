@@ -7,7 +7,9 @@ Same semantics as resolver.py, deliberately different method:
   [start, next start), the next start found by pairwise comparison; every day must have at most
   one version, and every looked-up day exactly one;
 - transitional clauses compare table positions (the version in force on the event's day comes
-  before the clause's version) instead of comparing dates;
+  before the clause's version) instead of comparing dates, and settle unknown predicates by the
+  two extreme fillings (operators are monotone in the count of true predicates) instead of
+  enumerating them;
 - clause chains: the applied version is the unique candidate whose own clause does not hold
   while every clause from the base version down to just above it holds (no loop);
 - dependencies between rules: repeated passes until every rule is resolved (no recursion);
@@ -115,8 +117,7 @@ def _evaluate(data, cut):
                 truth[u] = None if outcome[c["rule"]] == INSUFFICIENT else outcome[c["rule"]]
             else:
                 facts = [None if dates[e] is None else rank[in_force(rid, dates[e])] < rank[u] for e in c["events"]]
-                truth[u] = (False if any(f is False for f in facts)
-                            else None if any(f is None for f in facts) else True)
+                truth[u] = _clause(c, facts)
         final = [f for f in below if truth[f] in (False, "free")
                  and all(truth[u] is True for u in below if rank[u] > rank[f])]
         if len(final) > 1:
@@ -164,6 +165,18 @@ def _evaluate(data, cut):
     anchors = {rid: INSUFFICIENT if dates[r["anchor"]] is None else _text(dates[r["anchor"]]) for rid, r in rules.items()}
     return {"anchors": anchors, "versions": chosen, "outcomes": outcome, "decisions": decisions,
             "fired": _sort(fired), "evidence": _sort(cited), "intervals": intervals, "applied": applied}
+
+
+def _clause(c, facts):
+    """Truth of a transitional clause from its predicates (None = unknown). Every operator is monotone
+    in the number of true predicates, so the answer is determined iff it is the same with all unknown
+    predicates false and with all of them true."""
+    op, n = c.get("op", "all"), len(facts)
+    low = sum(f is True for f in facts)
+    high = low + sum(f is None for f in facts)
+    test = {"all": lambda t: t == n, "any": lambda t: t > 0, "none": lambda t: t == 0,
+            "at_least": lambda t: t >= c["min"]}[op]
+    return test(low) if test(low) == test(high) else None
 
 
 def _decisions(data, rules, outcome):

@@ -9,7 +9,8 @@ Semantics (checker.py re-derives every label from the same rules by a different 
   date on or before that day, so a version ends where the next one starts.
 - A rule's base version is the one in force on the date of the rule's anchor event.
 - A clause on a version sends the case to the previous version, whose own clause is checked next:
-  `transitional` if every listed event is dated before this version's effective date,
+  `transitional` if the listed events dated before this version's effective date satisfy its
+  operator (`op`, default "all"; release v2 adds "any", "at_least" with `min`, and "none"),
   `exemption` if the requirement (threshold) of the referenced rule is met.
 - `lenity` (penalty rules): afterwards, the version in force on the reference event's date
   applies if its rate is lower.
@@ -25,6 +26,20 @@ from bisect import bisect_right
 from datetime import date
 
 INSUFFICIENT = "insufficient"
+OPS = ("all", "any", "at_least", "none")
+
+
+def satisfied(op, need, listed, true):
+    """Does a transitional clause hold when `true` of its `listed` predicates are true?"""
+    return {"all": true == listed, "any": true >= 1, "at_least": true >= (need or 0), "none": true == 0}[op]
+
+
+def clause_truth(clause, known):
+    """Kleene truth of a transitional clause over its predicates (True / False / None for unknown):
+    determined only if every way of filling in the unknown predicates gives the same answer."""
+    op, true, unknown = clause.get("op", "all"), known.count(True), known.count(None)
+    possible = {satisfied(op, clause.get("min"), len(known), t) for t in range(true, true + unknown + 1)}
+    return possible.pop() if len(possible) == 1 else None
 
 
 def day(text):
@@ -136,7 +151,7 @@ def resolve(data, known_at=None, *, anchor="policy", clauses=True, latest=False,
         listed = c["events"][:1] if partial else c["events"]
         read.update(listed)
         known = [None if dates[e] is None else dates[e] < start for e in listed]
-        return False if False in known else None if None in known else True
+        return clause_truth(c, known)
 
     def version(rid):
         if rid not in memo:

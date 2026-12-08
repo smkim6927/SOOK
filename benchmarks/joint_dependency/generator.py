@@ -46,7 +46,7 @@ from random import Random
 
 from benchmarks.joint_dependency.checker import check
 from benchmarks.joint_dependency.render import readback
-from benchmarks.joint_dependency.resolver import day, derive, iso, key, outputs, resolve, snapshot
+from benchmarks.joint_dependency.resolver import day, derive, iso, key, outputs, resolve, satisfied, snapshot
 
 CORE = ("filed", "approved", "signed", "executed", "violation", "settled", "adjudicated")  # process order
 DISTRACTORS = ("inspected", "notified", "hearing", "amended", "paid", "audited", "reported", "objected",
@@ -87,9 +87,16 @@ class Config:
     pairing: str = "seen"     # seen | heldout (at least one held-out kind:anchor pair) | any
     retro: float = 0.25       # chance a later version is promulgated after it takes effect
     kinds: tuple = ()         # fixed rule kinds (sweeps); empty: drawn
+    # release v2 only (benchmarks/joint_dependency/logic.py); the defaults reproduce v1 draw for draw
+    version: int = 1
+    ops: tuple = ()           # operators the compound clause may take (any needs 2 events, at_least 3)
+    dep_op: str = ""          # operator put on a clause of a rule the focal rule depends on
+    epoch: int = 2019         # first year dates are drawn from
+    distractors: int = -1     # events no rule reads (>= 0: events = read events + distractors)
 
 
 BASE = Config()
+V2_FIELDS = ("version", "ops", "dep_op", "epoch", "distractors")
 SWEEPS = {
     "events": (BASE, (2, 4, 6, 8, 12, 16, 20)),
     "order": (replace(BASE, events=8), (2, 3, 4, 5)),
@@ -201,14 +208,22 @@ def clause_specs(kinds, anchors, cfg, rng):
             raise Infeasible
         compound = pool[:need]
         rng.shuffle(compound)  # listing order must not tell which event is late
-        specs[focal].append({"type": "transitional", "events": compound})
+        spec = {"type": "transitional", "events": compound}
+        if cfg.ops:
+            fits = [o for o in cfg.ops if {"any": 2, "at_least": 3}.get(o, 1) <= len(compound)]
+            if not fits:
+                raise Infeasible
+            spec["op"] = rng.choice(fits)
+            if spec["op"] == "at_least":
+                spec["min"] = rng.randint(2, len(compound) - 1)
+        specs[focal].append(spec)
         inputs[focal].update(compound)
         present.update(pool[:need])
         budget -= 1
-    for _ in range(budget):
+    for n_extra in range(budget):
         options = []
         for i in range(n):
-            if len(specs[i]) >= slots:
+            if len(specs[i]) >= slots or (cfg.dep_op and n_extra == 0 and i not in refs):
                 continue
             options += [(i, t) for t in CLAUSE_EVENTS if t != anchors[i]
                         and (t in inputs[i] or len(inputs[i]) < cfg.order)
@@ -217,9 +232,11 @@ def clause_specs(kinds, anchors, cfg, rng):
             raise Infeasible
         i, t = rng.choice([o for o in options if o[1] in present] or options)
         specs[i].append({"type": "transitional", "events": [t]})
+        if cfg.dep_op and n_extra == 0:
+            specs[i][-1]["op"] = cfg.dep_op
         inputs[i].add(t)
         present.add(t)
-    if max(len(s) for s in inputs) != cfg.order:
+    if max(len(s) for s in inputs) != cfg.order or (cfg.dep_op and not (budget and refs)):
         raise Infeasible
     return specs, lenity, present
 
@@ -242,10 +259,10 @@ def build(cfg, rng):
     specs, lenity, needed = clause_specs(kinds, anchors, cfg, rng)
     if len(needed) > cfg.events:
         raise Infeasible
-    extra = rng.sample(sorted(set(TYPES) - needed), cfg.events - len(needed))
+    extra = rng.sample(sorted(set(TYPES) - needed), cfg.events - len(needed) if cfg.distractors < 0 else cfg.distractors)
     types = sorted(needed | set(extra), key=TYPES.index)
     ids = {t: f"E{i}" for i, t in enumerate(types, 1)}
-    hidden, t = {}, date(2019, 1, 1).toordinal() + rng.randrange(5 * 365)
+    hidden, t = {}, date(cfg.epoch, 1, 1).toordinal() + rng.randrange(5 * 365)
     for typ in CORE:
         if typ in types:
             t += rng.randint(10, 120)
@@ -280,7 +297,8 @@ def build(cfg, rng):
         for j in range(cfg.versions):
             c = placed.get(j)
             if c:
-                c = ({"id": f"X{next(clause_ids)}", "type": "transitional", "events": [ids[e] for e in c["events"]]}
+                c = ({"id": f"X{next(clause_ids)}", "type": "transitional", "events": [ids[e] for e in c["events"]],
+                      **{k: c[k] for k in ("op", "min") if k in c and c.get("op") != "all"}}
                      if c["type"] == "transitional" else
                      {"id": f"X{next(clause_ids)}", "type": "exemption", "rule": f"R{c['rule'] + 1}"})
             versions.append({"id": f"R{i + 1}.v{j + 1}", "promulgated": iso(proms[j]), "effective_from": iso(froms[j]),
@@ -440,33 +458,62 @@ def other_roles(data, rule, clause):
     return found
 
 
-def compound_status(data, k):
-    """Status of the compound clause on dates as known at the question: "fires" (every listed event
-    before the version start) or "near_miss" (exactly one is not), each only if the predicted events
-    are pivotal for the rule's version; otherwise None (no compound clause, not evaluated, a date
-    unknown, two or more not before, or masked)."""
+def compound_detail(data, k):
+    """The compound clause on dates as known at the question: {"status", "op", "min", "predicates"},
+    or None if there is no unique, evaluated, single-role compound clause with every date known.
+
+    predicates[i]: listed event i is dated before the version start. A predicate is pivotal if
+    flipping it alone changes whether the clause holds. status: "fires" (the clause holds) or
+    "near_miss" (it does not, and one flip makes it hold), each only if some predicate is pivotal
+    and moving each listed event across the start changes the rule's version exactly when its
+    predicate is pivotal; otherwise None (no pivotal predicate, or masked, e.g. by lenity). For
+    "all" this is: fires = every event before the start, near_miss = exactly one is not.
+    """
     known_at = data["question"]["known_at"]
     res = resolve(data, known_at)
     found = compound_clause(data, k)
     if found is None or found[1]["clause"]["id"] not in res["evaluated"]:
         return None
-    (rule, version), events = found, found[1]["clause"]["events"]
-    if set(events) & other_roles(data, rule, version["clause"]):
+    (rule, version), clause = found, found[1]["clause"]
+    events = clause["events"]
+    if set(events) & other_roles(data, rule, clause):
         return None
     dates, versions, _ = snapshot(data, known_at)
     start, when = versions.get(version["id"], {}).get("from"), [dates[e] for e in events]
     if start is None or None in when:
         return None
-    late = sum(d >= start for d in when)
-    status = {0: "fires", 1: "near_miss"}.get(late)
-    for e, d in zip(events if status else (), when):
+    pred = [d < start for d in when]
+    op, need, true = clause.get("op", "all"), clause.get("min"), sum(pred)
+    holds = satisfied(op, need, len(pred), true)
+    pivot = [satisfied(op, need, len(pred), true - 1 if p else true + 1) != holds for p in pred]
+    status = ("fires" if holds else "near_miss") if any(pivot) else None
+    for e, d, expect in zip(events if status else (), when, pivot):
         try:
             moved = resolve(redated(data, e, start if d < start else start - 1), known_at)["versions"][rule["id"]]
         except ValueError:  # the moved event anchors a rule with no version in force then
-            return None
-        if (moved != res["versions"][rule["id"]]) != (status == "fires" or d >= start):
-            return None
-    return status
+            status = None
+            break
+        if (moved != res["versions"][rule["id"]]) != expect:
+            status = None
+            break
+    return {"status": status, "op": op, "min": need, "predicates": [int(x) for x in pred]}
+
+
+def compound_status(data, k):
+    """Status of the compound clause ("fires" / "near_miss" / None); see compound_detail."""
+    detail = compound_detail(data, k) if k >= 2 else None
+    return detail and detail["status"]
+
+
+def compound_factors(data, order, v2):
+    """factors["compound"], and in release v2 also the operator, threshold and predicate values."""
+    detail = compound_detail(data, order) if order >= 2 else None
+    defined = detail if detail and detail["status"] else None  # predicates are recorded only with a status
+    out = {"compound": defined and defined["status"]}
+    if v2:
+        out.update(compound_op=defined and defined["op"], compound_min=defined and defined["min"],
+                   predicates=defined and defined["predicates"])
+    return out
 
 
 def heldout_tags(factors):
@@ -506,12 +553,15 @@ def finish(case, book="seen"):
     return case
 
 
-def make_case(case_id, split, level, seed_key, *, config=None, heldout=None, target=True, compound=None):
+def make_case(case_id, split, level, seed_key, *, config=None, heldout=None, target=True, compound=None,
+              draw=preset, book="seen", family=None):
     """`compound`: required status of the order-k clause ("fires" / "near_miss"), "any" (either), or
-    None (not controlled)."""
+    None (not controlled). `draw(level, rng, heldout)` gives each attempt's configuration when
+    `config` is None; `book` is the phrasebook of the text views; `family` overrides the family id
+    (release v2 keeps family ids distinct from v1's)."""
     for attempt in range(ATTEMPTS):
         rng = Random(f"{seed_key}/{attempt}")
-        cfg = config or preset(level, rng, heldout)
+        cfg = config or draw(level, rng, heldout)
         try:
             data = build(cfg, rng)
         except Infeasible:
@@ -520,20 +570,34 @@ def make_case(case_id, split, level, seed_key, *, config=None, heldout=None, tar
         if config is None and not exercised(level, data, gold, target):
             continue
         factors = measure(data)
-        status = compound_status(data, factors["order"]) if factors["order"] >= 2 else None
+        v2 = cfg.version >= 2
+        found = compound_factors(data, factors["order"], v2)
+        status = found["compound"]
         if compound is not None and (status is None or compound not in ("any", status)):
             continue
         factors["compound"] = status
         factors["missing_rate"] = cfg.missing
+        if v2:
+            read = {r["anchor"] for r in data["rules"]} | {r["lenity"]["event"] for r in data["rules"] if r["lenity"]}
+            read |= {e for r in data["rules"] for v in r["versions"] if v["clause"] and v["clause"]["type"] == "transitional"
+                     for e in v["clause"]["events"]}
+            factors.update({k: v for k, v in found.items() if k != "compound"},
+                           distractors=len(data["events"]) - len(read), epoch=cfg.epoch,
+                           ops=sorted({v["clause"].get("op", "all") for r in data["rules"] for v in r["versions"]
+                                       if v["clause"] and v["clause"]["type"] == "transitional"}))
         if config is not None:
             wanted = {"events": cfg.events, "rules": cfg.rules, "versions": cfg.versions, "depth": cfg.depth,
                       "order": cfg.order, "exceptions": cfg.exceptions, "corrections": cfg.corrections,
                       "missing": int(cfg.missing * cfg.events + 0.5)}
+            if cfg.distractors >= 0:
+                wanted.pop("events")
+                wanted["distractors"] = cfg.distractors
             if any(factors[k] != v for k, v in wanted.items()):
                 raise AssertionError(f"{case_id}: measured {factors} differs from {wanted}")
-        case = {"case_id": case_id, "family_id": case_id, "split": split, "level": level, "variant": "original",
-                "contrast": None, "edit": None, "factors": factors, "heldout": heldout_tags(factors), "input": data}
-        return finish(case)
+        case = {"case_id": case_id, "family_id": family or case_id, "split": split, "level": level,
+                "variant": "original", "contrast": None, "edit": None, "factors": factors,
+                "heldout": heldout_tags(factors), "input": data}
+        return finish(case, book)
     raise RuntimeError(f"{case_id}: no draw met the configuration in {ATTEMPTS} attempts")
 
 
@@ -582,7 +646,7 @@ def counterfactual(case, rng, want_change):
 def _twin(case, data, event_id, old, new, changed):
     outs = list(case["gold"]["versions"]) + list(case["gold"]["decisions"])
     order = case["factors"]["order"]  # a moved date leaves structure alone but can change the compound status
-    factors = {**case["factors"], "compound": compound_status(data, order) if order >= 2 else None}
+    factors = {**case["factors"], **compound_factors(data, order, "predicates" in case["factors"])}
     twin = {**{k: case[k] for k in ("family_id", "split", "level", "heldout")}, "factors": factors,
             "case_id": case["case_id"] + "~cf", "variant": "counterfactual", "contrast": case["case_id"],
             "edit": {"event": event_id, "from": old, "to": new, "must_change": changed,
@@ -638,4 +702,5 @@ def unseen(case):
 
 
 def config_dict(cfg):
-    return asdict(cfg)
+    """The configuration as a dict; release v2 fields only when they differ from the v1 defaults."""
+    return {k: v for k, v in asdict(cfg).items() if k not in V2_FIELDS or v != getattr(BASE, k)}

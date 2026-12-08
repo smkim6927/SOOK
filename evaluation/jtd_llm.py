@@ -4,7 +4,8 @@
       --modes direct extract --lang en --model Qwen/Qwen3-8B --output RUN [--limit N]
 
 Modes (one generation per case and mode):
-  direct   the case text with render.INSTRUCTIONS; the reply's JSON object is the prediction (T0)
+  direct   the case text with render.instructions (by phrasebook); the reply's JSON object is the
+           prediction (T0)
   cot      the same, reasoning first and the JSON object last (T1)
   extract  the model only transcribes the case into the structured view (EXTRACT); the resolver
            executes the transcription (T3). Scored as two conditions: `extract` as transcribed, and
@@ -26,7 +27,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from benchmarks.joint_dependency.render import INSTRUCTIONS
+from benchmarks.joint_dependency.render import INSTRUCTIONS, INSTRUCTIONS_NEUTRAL, instructions
 from benchmarks.joint_dependency.resolver import derive
 from evaluation.bench_qa import repo_commit
 from evaluation.joint_metrics import by_factor, score_all, summarize
@@ -65,6 +66,22 @@ Money is in units of 10,000 KRW (KRW 36,000,000 -> 3600; 3,600만 원 -> 3600); 
  "question": {"cutoff": "YYYY-MM-DD" 또는 null, "rules": ["R1"], "decisions": ["D1"], "corrections": ["C1"]}}
 금액은 만 원 단위(KRW 36,000,000 -> 3600, 3,600만 원 -> 3600), 비율은 퍼센트 숫자(40% -> 40)이다.
 "cutoff"는 기록을 쓸 수 있는 마지막 날짜, 모든 기록을 쓰면 null이다. JSON만 답한다.""",
+}
+EXTRACT_NEUTRAL = {  # release v2 (neutral phrasebook, clause operators); same schema as EXTRACT
+    "en": EXTRACT["en"].replace("subsidy case file", "case file").replace(
+        '{"id": "X1", "type": "transitional", "events": ["E1", "E2"]}',
+        '{"id": "X1", "type": "transitional", "events": ["E1", "E2"], "op": "all" | "any" | "at_least" | "none", '
+        '"min": <number, at_least only>}').replace(
+        'Money is in units of 10,000 KRW (KRW 36,000,000 -> 3600; 3,600만 원 -> 3600); rates are percent numbers (40% -> 40).',
+        'kind: threshold = a condition on an attribute, rate = multiplier, cap = upper bound, clawback = deduction rate; '
+        '"requested_amount" is the base quantity. Numbers as written (8,700 units -> 8700; 40% -> 40).'),
+    "ko": EXTRACT["ko"].replace("보조금 사건 기록", "사건 기록").replace(
+        '{"id": "X1", "type": "transitional", "events": ["E1", "E2"]}',
+        '{"id": "X1", "type": "transitional", "events": ["E1", "E2"], "op": "all" | "any" | "at_least" | "none", '
+        '"min": <숫자, at_least만>}').replace(
+        '금액은 만 원 단위(KRW 36,000,000 -> 3600, 3,600만 원 -> 3600), 비율은 퍼센트 숫자(40% -> 40)이다.',
+        'kind: threshold = 속성 조건, rate = 배율, cap = 상한, clawback = 공제율. "requested_amount"는 기준량이다. '
+        '숫자는 적힌 그대로(8,700 단위 -> 8700, 40% -> 40).'),
 }
 TOKENS = {"direct": 1024, "cot": 4096, "extract": 4096}
 CONDITIONS = {"direct": ("direct",), "cot": ("cot",), "extract": ("extract", "extract_oracle_anchor")}
@@ -128,7 +145,15 @@ def _clause(c):
     if c is None:
         return None
     if c.get("type") == "transitional":
-        return {"id": str(c["id"]), "type": "transitional", "events": [str(e) for e in c["events"]]}
+        out = {"id": str(c["id"]), "type": "transitional", "events": [str(e) for e in c["events"]]}
+        op = c.get("op") or "all"
+        if op not in ("all", "any", "at_least", "none"):
+            raise SchemaError(f"unknown operator {op!r}")
+        if op != "all":
+            out["op"] = op
+            if op == "at_least":
+                out["min"] = int(_number(c["min"]))
+        return out
     if c.get("type") == "exemption":
         return {"id": str(c["id"]), "type": "exemption", "rule": str(c["rule"])}
     raise SchemaError(f"unknown clause {c!r}")
@@ -246,7 +271,8 @@ def predictions(cases, replies, mode):
             continue
         parts, extra = transcription(data, case["input"])
         for cond, used in (("extract", data), ("extract_oracle_anchor", oracle_anchor(data, case["input"]))):
-            info = {"parsed": True, "parts": parts, "extra": extra}
+            # the transcription is kept: it is the natural-language track's predicted structure (src/sook/ctd)
+            info = {"parsed": True, "parts": parts, "extra": extra, "transcription": used}
             try:
                 out[cond][0][cid] = execute(used)
             except Exception as exc:  # noqa: BLE001  a transcription can break the resolver in many ways
@@ -281,10 +307,10 @@ def _sha(text):
 
 
 def prompt(case, mode, lang):
-    text = case["nl"][lang]
+    text, book = case["nl"][lang], case["nl"]["book"]
     if mode == "extract":
-        return EXTRACT[lang] + "\n\n" + text
-    return INSTRUCTIONS[lang] + "\n\n" + text + (COT[lang] if mode == "cot" else "")
+        return (EXTRACT_NEUTRAL if book == "neutral" else EXTRACT)[lang] + "\n\n" + text
+    return instructions(lang, book) + "\n\n" + text + (COT[lang] if mode == "cot" else "")
 
 
 def run(args, generate=None):
@@ -292,7 +318,8 @@ def run(args, generate=None):
     config = {"model": args.model, "revision": args.revision, "lang": args.lang, "splits": args.splits,
               "limit": args.limit, "repo_commit": repo_commit(),
               "data_manifest": hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.exists() else None,
-              "prompts": _sha(json.dumps([INSTRUCTIONS[args.lang], COT[args.lang], EXTRACT[args.lang], TOKENS])),
+              "prompts": _sha(json.dumps([INSTRUCTIONS[args.lang], INSTRUCTIONS_NEUTRAL[args.lang], COT[args.lang],
+                                          EXTRACT[args.lang], EXTRACT_NEUTRAL[args.lang], TOKENS])),
               "scorer": "jtd-joint-v1"}
     args.output.mkdir(parents=True, exist_ok=True)
     for split in args.splits:
