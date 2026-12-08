@@ -249,5 +249,34 @@ class RunTests(unittest.TestCase):
                 train(self.config(tmp, calibration_split="train"), Path(tmp) / "bad")
 
 
+class TrackTests(unittest.TestCase):
+    def test_nl_track_reads_transcriptions_and_is_reported_as_its_own_track(self):
+        from evaluation import jtd_llm
+        from sook.ctd.evaluate import evaluate_run
+        from tests.test_jtd_llm import Stand, transcribe
+        with tempfile.TemporaryDirectory() as tmp:
+            RunTests.make_data(None, tmp)
+            config = RunTests.config(None, tmp, epochs=1)
+            folder = train(config, Path(tmp) / "runs")
+            cases = [json.loads(line) for line in (Path(tmp) / "test_iid.jsonl").read_text().splitlines()]
+            broken = {c["case_id"] for c in cases[::2]}
+
+            def reply(case, prompt):
+                obj = transcribe(case["input"])
+                if case["case_id"] in broken:  # half the transcriptions lose every rule's versions
+                    for r in obj["rules"]:
+                        r["versions"] = r["versions"][:1]
+                return json.dumps(obj)
+            args = jtd_llm.parse(["--data", tmp, "--splits", "test_iid", "--modes", "extract", "--output",
+                                  str(Path(tmp) / "llm")])
+            jtd_llm.run(args, Stand(cases, reply))
+            structured = evaluate_run(folder, "structured", splits=["test_iid"])["test_iid"]
+            nl = evaluate_run(folder, "nl_extracted", str(Path(tmp) / "llm"), ["test_iid"])["test_iid"]
+            self.assertEqual(nl["track"], "nl_extracted")
+            self.assertTrue((folder / "eval-nl_extracted" / "test_iid" / "metrics.json").exists())
+            self.assertEqual(structured["candidates"]["recall"], 1.0)
+            self.assertLess(nl["candidates"]["recall"], 1.0)   # the broken transcriptions lost gold versions
+
+
 if __name__ == "__main__":
     unittest.main()

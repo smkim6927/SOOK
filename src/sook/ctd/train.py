@@ -55,7 +55,11 @@ def seed_all(seed, deterministic=True):
 
 
 def run_id(config):
-    return (f"ctd-{config.track}-{config.representation}-{config.interaction}-s{config.seed}-{config.digest()}")
+    """ctd-<track>-<representation>-<interaction>[-sp][-pre<n>][-mp]-s<seed>-<config hash>: readable
+    and unique (the hash covers every field)."""
+    tags = "".join(t for t, on in (("-sp", config.set_preference > 0), (f"-pre{config.pretrain_epochs}",
+                                   config.pretrain_epochs > 0), ("-mp", config.loss == "multi_positive")) if on)
+    return f"ctd-{config.track}-{config.representation}-{config.interaction}{tags}-s{config.seed}-{config.digest()}"
 
 
 def read_split(config, split):

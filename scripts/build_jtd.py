@@ -31,13 +31,13 @@ def write(path, cases):
             out.write(json.dumps(case, ensure_ascii=False) + "\n")
 
 
-def counts(cases):
+def counts(cases, extra=()):
     originals = [c for c in cases if c["variant"] == "original"]
     return {"cases": len(cases), "originals": len(originals), "counterfactuals": len(cases) - len(originals),
             "families": len({c["family_id"] for c in cases}),
             "by_level": dict(sorted(Counter(c["level"] for c in originals).items())),
             "by_factor": {f: dict(sorted(Counter(str(c["factors"][f]) for c in originals).items()))
-                          for f in FACTORS + V2_FACTORS if all(f in c["factors"] for c in originals)},
+                          for f in FACTORS + tuple(extra) if all(f in c["factors"] for c in originals)},
             "heldout": dict(Counter("+".join(c["heldout"]) or "none" for c in originals)),
             "insufficient_versions": sum("insufficient" in c["gold"]["versions"].values() for c in originals),
             "change_pairs": sum(bool(c["edit"]["must_change"]) for c in cases if c["edit"]),
@@ -109,7 +109,7 @@ def build_v2(args):
         path = args.output / f"{name}.jsonl"
         write(path, cases)
         manifest["files"][path.name] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "cases": len(cases)}
-        manifest["counts"][name] = counts(cases)
+        manifest["counts"][name] = counts(cases, V2_FACTORS)
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {len(files)} files and manifest.json to {args.output}")
 

@@ -1,0 +1,18 @@
+{
+  "data": "data/processed/jtd-v2",
+  "encoder": "Qwen/Qwen3-Embedding-0.6B",
+  "pooling": "last",
+  "encoder_dim": 1024,
+  "cache": "experiments/runs/ctd/cache",
+  "representation": "full",
+  "interaction": "higher_order",
+  "latent": 256,
+  "rank": 32,
+  "max_order": 4,
+  "lr": 0.0003,
+  "seed": 911,
+  "epochs": 20,
+  "batch_size": 16,
+  "amp": true,
+  "loss": "joint_ce"
+}

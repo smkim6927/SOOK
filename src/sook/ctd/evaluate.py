@@ -1,6 +1,11 @@
 """Evaluation of a CTD reasoner on SOOK-JTD splits, and paired comparison of two runs.
 
+  python -m sook.ctd.evaluate run RUN [--track nl_extracted --transcriptions LLM_RUN] [--splits ...]
   python -m sook.ctd.evaluate compare RUN_A RUN_B [--splits ...] [--metric joint]
+
+`run` evaluates a trained run (best checkpoint, its fitted calibrators) on either track and writes
+RUN/eval-<track>/<split>/; a reasoner trained on the structured track is thereby also scored on the
+structure an LLM transcribed from the text (nl_extracted), which is reported as that track.
 
 Reported per split (metrics.json), never mixing tracks or calling a hybrid method neural:
   neural        version accuracy, joint version accuracy (JVA), D1 / D2 label accuracy of the
@@ -259,9 +264,47 @@ def compare(run_a, run_b, splits, metric="joint"):
     return results
 
 
+def evaluate_run(run, track="structured", transcriptions="", splits=None):
+    """Evaluate a trained run on a track; returns {split: metrics}."""
+    from sook.ctd.config import Config
+    from sook.ctd.data import load_examples, read_transcriptions
+    from sook.ctd.encoder import EmbeddingCache, build_encoder
+    from sook.ctd.model import CTDModel
+    run = Path(run)
+    config = Config.load(run / "config.json")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    encoder = build_encoder(config)
+    cache = EmbeddingCache(encoder, config.cache)
+    model = CTDModel(encoder.dim, config).to(device)
+    model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", weights_only=False)["model"])
+    calibrators = torch.load(run / "calibration.pt", weights_only=False) if (run / "calibration.pt").exists() else {}
+    out = {}
+    for split in splits or config.test_splits:
+        lines = (Path(config.data) / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
+        cases = [json.loads(line) for line in lines]
+        cases = cases[:config.limit] if config.limit else cases
+        found = read_transcriptions(transcriptions, split) if track == "nl_extracted" else None
+        examples = load_examples(cases, visibility=config.visibility, lang=config.lang, transcriptions=found)
+        rows, metrics, preds = evaluate(model, cases, examples, cache, calibrators, batch_size=config.batch_size,
+                                        device=device, bins=config.calibration_bins, sources=found)
+        metrics.update(split=split, track=track, transcriptions=transcriptions or None,
+                       transcribed_cases=None if found is None else len(found))
+        write(run / f"eval-{track}" / split, rows, metrics, preds)
+        cache.save()
+        out[split] = metrics
+        print(f"{track}/{split}: joint {metrics['hybrid']['joint']['rate']:.3f}, JVA {metrics['neural']['jva']:.3f}",
+              flush=True)
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("run")
+    r.add_argument("--track", choices=("structured", "nl_extracted"), default="structured")
+    r.add_argument("--transcriptions", default="", help="evaluation/jtd_llm.py run folder (extract mode)")
+    r.add_argument("--splits", nargs="+")
     c = sub.add_parser("compare")
     c.add_argument("run_a")
     c.add_argument("run_b")
@@ -269,6 +312,11 @@ def main(argv=None):
                                                     "test_ood_time", "test_ood_arity"])
     c.add_argument("--metric", default="joint", choices=("joint", "jva"))
     args = parser.parse_args(argv)
+    if args.command == "run":
+        if args.track == "nl_extracted" and not args.transcriptions:
+            parser.error("--track nl_extracted needs --transcriptions")
+        evaluate_run(args.run, args.track, args.transcriptions, args.splits)
+        return
     print(json.dumps(compare(args.run_a, args.run_b, args.splits, args.metric), indent=2))
 
 

@@ -22,6 +22,8 @@ _spec.loader.exec_module(validate_jtd)
 # sha256 of generator output for a few v1 cases (seed 911) at the release that build_jtd.py writes
 # to data/processed/jtd; any change to v1 generation shows here
 V1_GOLDEN = "d17ac6b98437c57fa70e4066b3dd0dc7a6143916a702f2aec3d76fa3f7b31cbd"
+# sha256 of manifest.json of a small release-1 build (6 cases per split, 2 per sweep value)
+V1_MANIFEST = "610e2a6d0ad96baeacf3022816d5d7c2169a6078d11689a8963c8c9f9c1157d2"
 
 
 def brute(op, need, known):
@@ -54,6 +56,17 @@ class OperatorTests(unittest.TestCase):
         blob = json.dumps(cases, sort_keys=True)
         self.assertEqual(hashlib.sha256(blob.encode()).hexdigest(), V1_GOLDEN)
         self.assertNotIn('"op"', blob)
+
+    def test_release_1_manifest_is_unchanged(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location("build_jtd", Path(__file__).resolve().parents[1] / "scripts/build_jtd.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        with tempfile.TemporaryDirectory() as tmp:
+            build.main(["--output", tmp, "--train", "6", "--dev", "6", "--test-iid", "6", "--test-heldout", "6",
+                        "--sweep", "2"])
+            digest = hashlib.sha256((Path(tmp) / "manifest.json").read_bytes()).hexdigest()
+        self.assertEqual(digest, V1_MANIFEST)
 
     def test_neutral_book_reads_back_every_operator_and_old_books_refuse_them(self):
         case = next(c for c in logic.generate_sweep("op", 1, seed=3) if c["factors"]["compound_op"] == "at_least")

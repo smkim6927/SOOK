@@ -19,6 +19,11 @@
 - [ ] SOOK-JTD v1: L1–L6, 요인 sweep, held-out 조합, 지표, 규칙 기준선
 - [ ] SOOK-JTD 차수 통제와 독립 검증 (브랜치 `jtd-interaction-order`): 복합 조항 fires/near miss 통제와 pivotal 확인, `first_event` 기준선, `scripts/validate_jtd.py` 실패 0
 - [ ] SOOK-JTD LLM 실행기 `evaluation/jtd_llm.py` (direct, CoT, extract-then-execute의 추출 anchor / oracle anchor): 대역 생성기 테스트 완료, A100 실행 대기
+- [x] SOOK-JTD v2 (`feature/temporal-latent-reasoning`): 연산자, neutral 문구집, OOD split 5종, calibration split, 검증 실패 0 (v1.1 바이트 동일)
+- [x] CTD 신경 패키지 `src/sook/ctd` (입력/목표 분리, 두 트랙, 상호작용 5종, 보정, 탐침), 테스트 통과, CPU smoke
+- [ ] A100 smoke (`experiments/ctd/smoke_gpu.sh`): Qwen3-Embedding-0.6B, LLM extract-then-execute, NL 트랙 평가
+- [ ] A100 진단 (`STAGES=diagnostics`) → 독립·집합 모델이 진단 split에서 실패하는지 확인한 뒤에만 고차 모델 본 학습
+- [ ] 평가 프로토콜 동결 (고차 상호작용·RLCR 학습 전)
 - [ ] 공개 벤치마크·기준선 검증 보고서 (12/8)
 
 ### Phase 1 — 진단과 관문 G1 (12/9–12/12)

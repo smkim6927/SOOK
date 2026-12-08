@@ -9,6 +9,27 @@ python -m baselines.jtd_baselines --data data/processed/jtd --splits test_iid te
 PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 ```
 
+## 릴리스
+
+| 릴리스 | 폴더 | 내용 |
+|---|---|---|
+| v1.0 | ctd-eval `f24b34a`의 `build_jtd.py` | 처음 공개한 판(차수 통제 전) |
+| v1.1 | `data/processed/jtd` (`build_jtd.py`) | 차수 통제(아래 interaction order 통제). 이후 변경에도 바이트 단위로 같다(`tests/test_jtd_v2.py` 골든 해시) |
+| v2.0 | `data/processed/jtd-v2` (`build_jtd.py --release 2`) | 도메인 독립 논리 계열: 연산자 any / at_least / none, neutral 문구집, 연산자×상태 균형, 방해 사건 분리, OOD split(연산자 조합·깊이 3·역할·2031년 이후·arity 5–6), calibration split. 설명: `logic.py`, `docs/ctd_model.md` |
+
+v2 규칙 기준선(joint EM %, seed 911, 원본+반사실):
+
+| 기준선 | test_iid | ood_ops | ood_depth | ood_roles | ood_time | ood_arity |
+|---|---|---|---|---|---|---|
+| 최신 버전 | 25.0 | 0.7 | 0.0 | 25.3 | 26.0 | 8.7 |
+| 단일 기준점 | 40.8 | 5.3 | 4.3 | 42.7 | 39.3 | 24.7 |
+| 규칙별 독립 | 63.5 | 18.0 | 14.7 | 64.3 | 64.0 | 34.0 |
+| 관측 시점 무시 | 95.2 | 100 | 100 | 95.7 | 95.3 | 100 |
+| 정정 무시 | 83.8 | 54.0 | 53.0 | 83.3 | 84.0 | 68.7 |
+| 첫 사건만 확인 | 94.2 | 72.7 | 91.7 | 96.0 | 97.7 | 61.3 |
+
+v2 검증: 6,500사례 실패 0. 상태가 정의된 사례의 상호작용 차수 d는 조항 크기 m과 같고, k(arity)는 m보다 크거나 같다(`validation.md`의 "Arity k against interaction degree d").
+
 ## 사례 구성
 
 보조금 사건 하나가 사례 하나다(`case["input"]`).
