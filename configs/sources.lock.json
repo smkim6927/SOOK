@@ -59,6 +59,11 @@
       "url": "https://github.com/tempo-bench/Tempo.git",
       "revision": "8731487254e0988eaf2ca4ae3e93ff587fec64d0",
       "role": "evaluation"
+    },
+    "legalize_kr": {
+      "url": "https://github.com/legalize-kr/legalize-kr.git",
+      "revision": "69d0128a1c384d355da8b3e84b4594b0be1b9528",
+      "role": "data"
     }
   },
   "datasets": {
