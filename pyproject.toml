@@ -13,11 +13,15 @@ dependencies = ["tqdm>=4.66,<5"]
 data = ["pyarrow==22.0.0", "ijson==3.4.0.post0", "rank-bm25==0.2.2"]
 tracking = ["wandb>=0.19,<1"]
 sft = ["torch>=2.4,<3", "transformers==4.56.2", "peft==0.17.1"]
+ctd = ["torch>=2.4,<3", "transformers==4.56.2", "numpy>=1.26"]
+ctd-analysis = ["umap-learn>=0.5"]
 
 [project.scripts]
 sook = "sook.pipeline:main"
 sook-paired = "sook.paired_sft:main"
+sook-ctd-train = "sook.ctd.train:main"
+sook-ctd-probe = "sook.ctd.probe:main"
 
 [tool.setuptools]
-packages = ["sook", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.joint_dependency", "benchmarks.kr_law", "benchmarks.timelinegen", "evaluation", "evaluation.overnight"]
+packages = ["sook", "sook.ctd", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.joint_dependency", "benchmarks.kr_law", "benchmarks.timelinegen", "evaluation", "evaluation.overnight"]
 package-dir = {sook = "src/sook"}
