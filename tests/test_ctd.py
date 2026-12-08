@@ -149,7 +149,7 @@ class LossTests(unittest.TestCase):
         q, d = torch.randn(1, 8, requires_grad=True), torch.randn(3, 8)
         allowed = torch.tensor([[True, False, True]])       # doc 1: another acceptable version
         ce, scores = losses.info_nce(q, d, torch.tensor([0]), allowed)
-        self.assertTrue(torch.isinf(scores[0, 1]))
+        self.assertEqual(float(torch.softmax(scores, -1)[0, 1]), 0.0)   # excluded: probability 0 (finite mask)
         self.assertTrue(torch.isfinite(ce))
 
     def test_preference_and_set_preference(self):
