@@ -108,3 +108,51 @@ MODEL=Qwen/Qwen3-1.7B sh experiments/benchmarks/run.sh  # 작은 모델 비교
 - **`full`의 잘림.** 창(28k 토큰)을 넘는 문맥은 앞부분이 잘린다. 이것이 긴 문맥 방법의 실제 조건이다.
 - **문자열 채점의 한계.** 자유 서술 답은 맞아도 `exact`가 0일 수 있다. `match`는 기준 답이 짧을 때만 믿을 만하다. 그래서 자유 서술 데이터의 숫자는 방법 간 상대 비교로만 읽는다.
 - **규칙 Resolver는 아직 붙이지 않았다.** `mem_bitemporal`은 시간 정보를 붙인 사실 목록을 LLM에 준다. 자유 질문을 (주체, 속성, 날짜) 질의로 바꿔 규칙으로 고르는 단계는 결과를 본 뒤 결정한다.
+
+## Overnight diagnostics (2026-12-08)
+
+From the repo root, run `sh experiments/benchmarks/overnight.sh` in the existing benchmark environment.
+It reads `experiments/runs/bench/Qwen3-8B` and writes private incremental outputs and `report.md`
+under `experiments/runs/overnight-20261208`. Alternatively set `ARCHIVE=/path/to/bench-Qwen3-8B.tar.gz`.
+Set `COMPARISONS` to the W&B CSV to include its original Holm-adjusted p values. Use `ONLY=p0`
+for CPU rescoring, `ONLY=p1` for GPU ablations, and `EXTRA_ARMS=1` for both metadata controls in a
+fresh output directory. Resume with identical settings. Logs default to SOOK. `WANDB_MODE=offline`
+spools aggregates locally when disconnected. The benchmark environment needs torch, transformers,
+wandb, numpy and the data extras. The independent judge uses a pinned public BEM reproduction
+([model and input format](https://huggingface.co/kortukov/answer-equivalence-bem/tree/b7216e6d26bbe6e7a8da2bec5b00043930ec55ae)).
+
+- P0 rebuilds all sampled IDs from checksum-verified releases, checks questions and references,
+  and writes new judgment journals alongside their manifests. Recast AToKe uses whole-entity alias
+  exact match. MINTEval counts retain signs. MemConflict bare binary references get polarity scoring.
+  For direct MemConflict static-value questions, an explicitly designated correct value takes
+  precedence over the competing value in the reference. A unique stated birth date is compared
+  deterministically when the response asserts a single date. Exact answers and explicit refusals are resolved first. Remaining free-text equivalence goes to
+  BEM with the question, reference and response. The explicit abstention rate is an operational
+  pattern-based rate. The abstention subset is identified by the LongMemEval source annotation.
+  BEM confidence is recorded for audit. AToKe's historical and updated pair is matched by edit ID.
+  Question accuracy uses case-clustered bootstrap. Paired differences average cases equally;
+  zero case differences can be dropped for the exact two-sided sign-flip null distribution.
+  All 25 corrected p values enter one Holm family. Four MemoryAgentBench cases yield coarse inference.
+- P1 uses identical Qwen revision, seed 911, greedy generation, question instruction and metadata-free
+  BM25 candidate ranking in each arm. The complete chat input fits 6,000 tokens. Pre/post-budget
+  fact and source IDs, ranking scores, prompt hashes and extraction outputs are logged locally.
+  Packing may select different facts when fields lengthen a record. The source arm appends the
+  visible source chunk(s) for each fact. Dropped source IDs measure context loss. Gold evidence
+  recall requires annotations. Arrival falls back to item order if an upstream timestamp is absent.
+  Replacement links implement the existing next-different-value heuristic. The original cache can
+  be reused only for exact reconstructed unit IDs behind the same visibility boundary and archived
+  model/settings. In the exported tarball there is no cache, so extraction runs afresh.
+- P2 needs reviewed links between question IDs and visible supporting turns, separate oracle field
+  annotations and verified symbolic rule coverage. Session-level annotations are available in
+  MemConflict. Reference answer strings are kept out of the oracle. P3 awaits validated TEMPO
+  and SOOK-JTD converters, qrels, matched version pairs and interaction strata. The intended
+  baselines are BM25, BGE-M3, Qwen3-Embedding-0.6B/4B and TEMPS where compatible.
+
+For the P2 pilot, use the same conditional/dynamic question in all eligible arms. Compare
+retrieved visible dialogue, annotated supporting turns, and annotated time/condition fields with
+the same reader. Compare the last arm to a symbolic answer only when a verified rule covers the
+question. Examine retrieval misses against supporting-turn IDs, field omissions against the
+annotation, incorrect answers despite sufficient oracle input, and grader errors by blinded
+adjudication. Permit multiple causes and an unresolved category. For P3 report Recall@k and MRR
+on source/version IDs independently of joint accuracy (both answers on a matched version pair).
+Report counts for each interaction order, dependency depth, event count and rule composition.

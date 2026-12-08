@@ -64,7 +64,7 @@ class Embedder:
 
 class Generator:
     def __init__(self, model, revision=None, backend="auto", max_model_len=32768, device=None,
-                 batch_tokens=65536, batch_size=16):
+                 batch_tokens=65536, batch_size=16, seed=0):
         self.name, self.revision, self.max_model_len = model, revision, max_model_len
         self.batch_tokens, self.batch_size, self.truncated = batch_tokens, batch_size, 0
         if backend == "auto":
@@ -78,11 +78,12 @@ class Generator:
         if backend == "vllm":
             from vllm import LLM
             self.llm = LLM(model=model, revision=revision, max_model_len=max_model_len,
-                           gpu_memory_utilization=0.88, enable_prefix_caching=True, seed=0)
+                           gpu_memory_utilization=0.88, enable_prefix_caching=True, seed=seed)
             self.tokenizer = self.llm.get_tokenizer()
         else:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
+            torch.manual_seed(seed)
             self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision, padding_side="left")
             if self.tokenizer.pad_token is None:
                 self.tokenizer.pad_token = self.tokenizer.eos_token
