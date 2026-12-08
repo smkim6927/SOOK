@@ -1,6 +1,7 @@
 {
   "data": "data/processed/jtd-v2",
   "encoder": "Qwen/Qwen3-Embedding-0.6B",
+  "encoder_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
   "pooling": "last",
   "encoder_dim": 1024,
   "cache": "experiments/runs/ctd/cache",

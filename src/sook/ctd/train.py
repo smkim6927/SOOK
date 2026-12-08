@@ -3,8 +3,13 @@
   python -m sook.ctd.train --config CONFIG.json --output experiments/runs/ctd [--set key=value ...]
   python -m sook.ctd.train --smoke --output /tmp/ctd-smoke          # hash encoder, a few cases, CPU
 
-Run folder: <output>/<run id>, run id = ctd-<track>-<representation>-<interaction>-s<seed>-<config hash>
-(a changed setting never reuses another run's folder or W&B run). It holds config.json,
+Run folder: <output>/<run id>, run id = ctd-<track>-<representation>-<interaction>[tags]-s<seed>-<identity hash>.
+The identity covers every config field (the encoder revision among them: pin it), the data release
+(its manifest hash, or the hashes of the split files), the featurisation (data.FEATURES) and the
+metric version, so a changed setting, data or featurisation never reuses another run's folder,
+checkpoint or W&B run; `--print-run-id` prints the id without training (scripts use it instead of
+globbing run folders). A checkpoint is resumed only with the same identity and the same resolved
+encoder revision; a different repository commit is recorded and reported. It holds config.json,
 provenance.json (repo commit, encoder and its revision, data manifest hash, scorer and metric
 versions), checkpoints/last.pt and best.pt, calibration.pt, eval/<split>/{metrics.json,
 predictions.jsonl} and summary.json. An existing last.pt of the same configuration is resumed:
@@ -41,7 +46,7 @@ import torch
 from evaluation.bench_qa import repo_commit
 from sook.ctd import losses
 from sook.ctd.config import Config
-from sook.ctd.data import D1_LABELS, ROLES, load_examples, read_transcriptions
+from sook.ctd.data import D1_LABELS, FEATURES, ROLES, load_examples, read_transcriptions
 from sook.ctd.encoder import EmbeddingCache, build_encoder
 from sook.ctd.evaluate import evaluate, fit_calibrators, write
 from sook.ctd.model import CTDModel, collate
@@ -58,14 +63,41 @@ def seed_all(seed, deterministic=True):
     if deterministic:
         torch.use_deterministic_algorithms(True, warn_only=True)
         torch.backends.cudnn.benchmark = False
+        if torch.cuda.is_available():  # the math attention kernel; flash and memory-efficient ones are not deterministic
+            torch.backends.cuda.enable_flash_sdp(False)
+            torch.backends.cuda.enable_mem_efficient_sdp(False)
+            torch.backends.cuda.enable_math_sdp(True)
+
+
+def data_fingerprint(config):
+    """SHA-256 of the data release: its manifest (which lists every file's hash), or, without one,
+    the hashes of the split files this configuration reads."""
+    folder = Path(config.data)
+    manifest = folder / "manifest.json"
+    if manifest.exists():
+        return hashlib.sha256(manifest.read_bytes()).hexdigest()
+    files = dict.fromkeys([config.train_split, config.dev_split, config.calibration_split, *config.test_splits])
+    parts = {s: hashlib.sha256((folder / f"{s}.jsonl").read_bytes()).hexdigest() if (folder / f"{s}.jsonl").exists()
+             else None for s in files}
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def identity(config):
+    """What a run's results depend on besides the code: every config field, the data release, the
+    featurisation and the metric version."""
+    return {"config": config.digest(), "data": data_fingerprint(config), "features": FEATURES, "metrics": METRICS}
+
+
+def identity_digest(config):
+    return hashlib.sha256(json.dumps(identity(config), sort_keys=True).encode()).hexdigest()[:12]
 
 
 def run_id(config):
-    """ctd-<track>-<representation>-<interaction>[-sp][-pre<n>][-mp]-s<seed>-<config hash>: readable
-    and unique (the hash covers every field)."""
+    """ctd-<track>-<representation>-<interaction>[-sp][-pre<n>][-mp]-s<seed>-<identity hash>: readable
+    and unique (the hash covers every config field, the data release, the features and the metrics)."""
     tags = "".join(t for t, on in (("-sp", config.set_preference > 0), (f"-pre{config.pretrain_epochs}",
                                    config.pretrain_epochs > 0), ("-mp", config.loss == "multi_positive")) if on)
-    return f"ctd-{config.track}-{config.representation}-{config.interaction}{tags}-s{config.seed}-{config.digest()}"
+    return f"ctd-{config.track}-{config.representation}-{config.interaction}{tags}-s{config.seed}-{identity_digest(config)}"
 
 
 def read_split(config, split):
@@ -98,21 +130,29 @@ def frozen_copy(module):
     return copy_
 
 
-def state(model, optimizer, sched, epoch, batch, step, best, config, stage, references):
+def state(model, optimizer, sched, epoch, batch, step, best, config, stage, references, provenance):
     return {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": sched.state_dict(),
-            "epoch": epoch, "batch": batch, "step": step, "best": best, "digest": config.digest(), "stage": stage,
+            "epoch": epoch, "batch": batch, "step": step, "best": best, "identity": identity_digest(config),
+            "encoder_revision": provenance["encoder_revision"], "repo_commit": provenance["repo_commit"], "stage": stage,
             "references": {k: m.state_dict() for k, m in references.items() if m is not None},
             "rng": {"python": random.getstate(), "torch": torch.get_rng_state(),
                     "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}}
 
 
-def restore(path, model, optimizer, sched, config, references):
+def restore(path, model, optimizer, sched, config, references, provenance):
     """Load last.pt into the model, optimiser and scheduler, its frozen references into `references`
     (a reference that the checkpoint holds is rebuilt from it, never from the current weights) and
-    restore the random states."""
+    restore the random states. Refuses a checkpoint of another identity (configuration, data release,
+    features, metrics) or made with another encoder revision."""
     saved = torch.load(path, weights_only=False)
-    if saved["digest"] != config.digest():
-        raise RuntimeError(f"{path} belongs to another configuration")
+    if saved.get("identity") != identity_digest(config):
+        raise RuntimeError(f"{path} belongs to another configuration, data release or featurisation")
+    if saved.get("encoder_revision") != provenance["encoder_revision"]:
+        raise RuntimeError(f"{path} was made with encoder revision {saved.get('encoder_revision')}, not "
+                           f"{provenance['encoder_revision']}: pin `encoder_revision` or start a new run")
+    if saved.get("repo_commit") != provenance["repo_commit"]:
+        print(f"note: resuming a checkpoint of commit {saved.get('repo_commit')} with {provenance['repo_commit']}",
+              flush=True)
     model.load_state_dict(saved["model"])
     optimizer.load_state_dict(saved["optimizer"])
     sched.load_state_dict(saved["scheduler"])
@@ -216,11 +256,14 @@ def train(config, output, *, max_steps=None):
     encoder = build_encoder(config)
     cache = EmbeddingCache(encoder, config.cache)
     manifest = Path(config.data) / "manifest.json"
-    provenance = {"repo_commit": repo_commit(), "encoder": encoder.name, "encoder_revision": encoder.revision,
-                  "encoder_setting": cache.setting, "data": config.data,
-                  "data_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()
-                  if manifest.exists() else None, "metrics": METRICS, "track": config.track,
-                  "torch": torch.__version__, "device": device, "run_id": run_id(config)}
+    files = json.loads(manifest.read_text(encoding="utf-8")).get("files") if manifest.exists() else None
+    provenance = {"repo_commit": repo_commit(), "run_id": run_id(config), "identity": identity(config),
+                  "encoder": encoder.name, "encoder_revision": encoder.revision,
+                  "tokenizer": getattr(encoder, "tokenizer", None), "pooling": getattr(encoder, "pooling", None),
+                  "max_length": getattr(encoder, "max_length", None), "encoder_setting": cache.setting,
+                  "data": config.data, "data_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()
+                  if manifest.exists() else None, "data_files": files, "features": FEATURES, "metrics": METRICS,
+                  "track": config.track, "seed": config.seed, "torch": torch.__version__, "device": device}
     (folder / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     if config.calibration_split in (config.train_split, config.dev_split):
         raise ValueError("the calibration split must not be the training or model-selection split")
@@ -251,7 +294,7 @@ def train(config, output, *, max_steps=None):
                   else None, "reasoner": None}
     last = folder / "checkpoints" / "last.pt"
     if last.exists():
-        saved = restore(last, model, optimizer, sched, config, references)
+        saved = restore(last, model, optimizer, sched, config, references, provenance)
         epoch, start_batch, step, best = saved["epoch"], saved["batch"], saved["step"], saved["best"]
         print(f"resumed {last} at epoch {epoch}, batch {start_batch}, step {step}", flush=True)
     use_amp = config.amp and device == "cuda"
@@ -294,7 +337,8 @@ def train(config, output, *, max_steps=None):
                         bar.update(1)
                         bar.set_postfix(loss=f"{float(loss.detach()):.3f}" if loss is not None else "-")
                     if step % config.checkpoint_every == 0 or (max_steps and step >= max_steps):
-                        save(state(model, optimizer, sched, ep, b_i + 1, step, best, config, stage, references), last)
+                        save(state(model, optimizer, sched, ep, b_i + 1, step, best, config, stage, references,
+                                   provenance), last)
                     if max_steps and step >= max_steps:
                         stopped = True
                         break
@@ -313,10 +357,10 @@ def train(config, output, *, max_steps=None):
                             "dev/version_accuracy": dev["neural"]["version_accuracy"]}, step=step)
                 if score > best:
                     best = score
-                    save({"model": model.state_dict(), "epoch": ep + 1, "dev_joint": score, "digest": config.digest()},
-                         folder / "checkpoints" / "best.pt")
+                    save({"model": model.state_dict(), "epoch": ep + 1, "dev_joint": score,
+                          "identity": identity_digest(config)}, folder / "checkpoints" / "best.pt")
             # after the dev evaluation: a run interrupted during it redoes the epoch's end, never skips it
-            save(state(model, optimizer, sched, ep + 1, 0, step, best, config, stage, references), last)
+            save(state(model, optimizer, sched, ep + 1, 0, step, best, config, stage, references, provenance), last)
         if stopped:
             return folder
         finish(config, folder, model, cache, splits, data, device, wb)
@@ -367,6 +411,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=Path("experiments/runs/ctd"))
     parser.add_argument("--set", nargs="*", default=[], help="key=value overrides (JSON values)")
     parser.add_argument("--smoke", action="store_true", help="hash encoder, 48 cases per split, 2 epochs")
+    parser.add_argument("--print-run-id", action="store_true", help="print the run id of this configuration and stop")
     args = parser.parse_args(argv)
     overrides = {}
     for item in args.set:
@@ -376,6 +421,9 @@ def main(argv=None):
         except json.JSONDecodeError:
             overrides[k] = v
     config = smoke_config(**overrides) if args.smoke else Config.load(args.config, **overrides)
+    if args.print_run_id:
+        print(run_id(config))
+        return
     print(f"run {run_id(config)} -> {args.output}", flush=True)
     train(config, args.output)
 

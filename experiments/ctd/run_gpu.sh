@@ -26,6 +26,7 @@ stages=${STAGES:?set STAGES (diagnostics, proposed, compare, probe)}
 seeds=${SEEDS:-911}
 cfg=experiments/ctd/configs/base.json
 train() { "$py" -m sook.ctd.train --config "$cfg" --output "$out" --set "$@"; }
+rid() { "$py" -m sook.ctd.train --config "$cfg" --print-run-id --set "$@"; }   # the run folder name, no globbing
 "$py" scripts/validate_jtd.py --data data/processed/jtd-v2 --no-degree >/dev/null || { echo "SOOK-JTD v2 fails validation"; exit 1; }
 for stage in $stages; do
     case $stage in
@@ -46,9 +47,9 @@ for stage in $stages; do
         ;;
     compare)
         for seed in $seeds; do
-            a=$(ls -d "$out"/ctd-structured-full-higher_order-s"$seed"-* | head -1)
+            a="$out/$(rid seed="$seed")"
             for kind in unary bilinear mlp attention; do
-                b=$(ls -d "$out"/ctd-structured-full-"$kind"-s"$seed"-* | head -1)
+                b="$out/$(rid seed="$seed" interaction="\"$kind\"")"
                 "$py" -m sook.ctd.evaluate compare "$a" "$b" > "$a/compare-$kind.json"
             done
         done

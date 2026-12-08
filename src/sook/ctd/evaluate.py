@@ -277,10 +277,18 @@ def evaluate_run(run, track="structured", transcriptions="", splits=None):
     from sook.ctd.data import load_examples, read_transcriptions
     from sook.ctd.encoder import EmbeddingCache, build_encoder
     from sook.ctd.model import CTDModel
+    from sook.ctd.data import FEATURES
     run = Path(run)
     config = Config.load(run / "config.json")
+    provenance = json.loads((run / "provenance.json").read_text(encoding="utf-8"))
+    if provenance.get("features", "ctd-features-v1") != FEATURES:   # runs before FEATURES existed used v1
+        raise RuntimeError(f"{run} was trained on features {provenance.get('features', 'ctd-features-v1')}, "
+                           f"this code makes {FEATURES}: train a new run")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = build_encoder(config)
+    if encoder.revision != provenance.get("encoder_revision"):
+        raise RuntimeError(f"{run} was trained with encoder revision {provenance.get('encoder_revision')}, "
+                           f"not {encoder.revision}")
     cache = EmbeddingCache(encoder, config.cache)
     model = CTDModel(encoder.dim, config).to(device)
     model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", weights_only=False)["model"])
