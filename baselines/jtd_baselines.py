@@ -9,6 +9,9 @@ so the levels and factors where it fails show what that part is needed for.
   as_of_now       ignores the question's cutoff (observation time); propagation compares every
                   record with and without the correction
   stale           ignores correction records
+  first_event     checks only the first event a transitional clause lists: insensitive to the other
+                  k - 2 conditions of an order-k clause, so in the controlled order sweep its
+                  accuracy falls with k on near misses while clause-blind heuristics stay flat
 
 Confidence (for calibration only) uses the case structure, never gold: 1 / (1 + number of case
 features the method ignores), counting rules for latest_version, extra anchor events for
@@ -25,7 +28,8 @@ from benchmarks.joint_dependency.resolver import day, propagation, resolve
 from evaluation.joint_metrics import by_factor, score_all, summarize
 
 METHODS = {"oracle": {}, "latest_version": {"latest": True, "clauses": False}, "single_anchor": {"anchor": "latest"},
-           "independent": {"clauses": False}, "as_of_now": {"cutoff": False}, "stale": {"corrections": False}}
+           "independent": {"clauses": False}, "as_of_now": {"cutoff": False}, "stale": {"corrections": False},
+           "first_event": {"partial": True}}
 
 
 def ignored(case, method):
@@ -37,7 +41,9 @@ def ignored(case, method):
                                       + [v["promulgated"] for r in data["rules"] for v in r["versions"]]
                                       + [c["recorded"] for c in data["corrections"]])
     return {"oracle": 0, "latest_version": len(data["rules"]), "single_anchor": len({r["anchor"] for r in data["rules"]}) - 1,
-            "independent": clauses, "as_of_now": later, "stale": len(data["corrections"])}[method]
+            "independent": clauses, "as_of_now": later, "stale": len(data["corrections"]),
+            "first_event": sum(max(len(v["clause"]["events"]) - 1, 0) for r in data["rules"] for v in r["versions"]
+                               if v["clause"] and v["clause"]["type"] == "transitional")}[method]
 
 
 def predict(case, method):
@@ -73,8 +79,12 @@ def tables(cases, methods=tuple(METHODS)):
         lines.append(f"| {m} | {pct(s['version_accuracy'])} | {pct(s['jva'])} | {pct(s['decision_accuracy'])} | "
                      f"{pct(s['joint'])} | {pct(s['tcvr'])} | {f1(s['propagation'])} | {f1(s['evidence'])} | "
                      f"{pct(s['tcc_change'])} | {pct(s['tcc_no_change'])} | {c['brier']:.3f} | {c['ece']:.3f} | {c['aurc']:.3f} |")
-    for factor, label in (("level", "level"), ("order", "interaction order k")):
+    status = lambda r: r["factors"].get("compound") and f"k{r['factors']['order']} {r['factors']['compound']}"  # noqa: E731
+    for factor, label in (("level", "level"), ("order", "interaction order k"),
+                          (status, "k and compound-clause status (fires / near miss; cases where it is defined)")):
         values = list(by_factor(rows[methods[0]], factor))
+        if not values:
+            continue
         lines += ["", f"Joint exact match (%) by {label}", "",
                   "| method | " + " | ".join(str(v) for v in values) + " |", "|" + "---|" * (len(values) + 1)]
         counts = by_factor(rows[methods[0]], factor)

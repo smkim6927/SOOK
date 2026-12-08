@@ -17,6 +17,8 @@
 - [x] FiscalQA Pro (lock 고정), TEMPO 변환기, TGQA·CoTempQA 실행기 (`aff410e`)
 - [ ] SOOK-KR v1: legalize-kr 조문 버전, T1–T4, BEIR 형식
 - [ ] SOOK-JTD v1: L1–L6, 요인 sweep, held-out 조합, 지표, 규칙 기준선
+- [ ] SOOK-JTD 차수 통제와 독립 검증 (브랜치 `jtd-interaction-order`): 복합 조항 fires/near miss 통제와 pivotal 확인, `first_event` 기준선, `scripts/validate_jtd.py` 실패 0
+- [ ] SOOK-JTD extract-then-execute 기준선: LLM이 NL에서 필드를 추출하고 resolver가 실행 (oracle anchor / 추출 anchor 두 조건)
 - [ ] 공개 벤치마크·기준선 검증 보고서 (12/8)
 
 ### Phase 1 — 진단과 관문 G1 (12/9–12/12)

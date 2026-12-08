@@ -1,7 +1,11 @@
 """SOOK-JTD: deterministic generation, independent checking, level features, controlled sweeps,
-held-out compositions, counterfactual flags, text read-back, metrics and baselines."""
+interaction-order control, held-out compositions, counterfactual flags, text read-back, the
+release validator, metrics and baselines."""
+from collections import Counter
 import copy
+import importlib.util
 import json
+from pathlib import Path
 import unittest
 
 from baselines.jtd_baselines import METHODS, predict
@@ -12,6 +16,10 @@ from benchmarks.joint_dependency.render import BOOKS, LANGS, parse, readback, re
 from benchmarks.joint_dependency.resolver import derive, resolve
 from evaluation import calibration_metrics as cal
 from evaluation.joint_metrics import by_factor, cluster_bootstrap, consistency, score, score_all, summarize
+
+_spec = importlib.util.spec_from_file_location("validate_jtd", Path(__file__).resolve().parents[1] / "scripts/validate_jtd.py")
+validate_jtd = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(validate_jtd)
 
 
 def hand_case():
@@ -90,6 +98,32 @@ class GenerationTests(unittest.TestCase):
                 if other == factor or (factor == "missing" and other == "missing"):
                     continue
                 self.assertEqual(len({str(c["factors"][other]) for c in cases}), 1, f"{factor} moves {other}")
+
+    def test_order_sweep_balances_the_compound_clause(self):
+        cases = list(generate_sweep("order", 4, seed=5))
+        status = Counter((c["factors"]["order"], c["factors"]["compound"]) for c in cases)
+        self.assertEqual(status, Counter({(k, s): 2 for k in (2, 3, 4, 5) for s in ("fires", "near_miss")}))
+        heldout = [c for c in self.heldout if c["factors"]["order"] >= 3 and c["variant"] == "original"]
+        self.assertTrue(all(c["factors"]["compound"] in ("fires", "near_miss") for c in heldout))
+        rows = {m: score_all(cases, {c["case_id"]: predict(c, m) for c in cases}) for m in ("independent", "first_event")}
+        for row in rows["independent"]:  # clause-blind: wrong exactly when the clause fires, at every k
+            self.assertEqual(row["joint"], row["factors"]["compound"] == "near_miss")
+        for row in rows["first_event"]:  # misses only near misses whose late event is not listed first
+            if row["factors"]["order"] == 2 or row["factors"]["compound"] == "fires":
+                self.assertTrue(row["joint"])
+
+    def test_validator_passes_releases_and_flags_tampering(self):
+        cases = self.train[:12] + self.heldout + list(generate_sweep("order", 2, seed=5))
+        for case in cases:
+            self.assertEqual(validate_jtd.validate(case)[0], [], case["case_id"])
+        near = next(c for c in cases if c["factors"]["compound"] == "near_miss")
+        for kind, change in (("compound", lambda c: c["factors"].update(compound="fires")),
+                             ("factors", lambda c: c["factors"].update(order=c["factors"]["order"] + 1)),
+                             ("labels", lambda c: c["gold"]["decisions"]["D1"].update(amount=-1)),
+                             ("text", lambda c: c["nl"].update(en=c["nl"]["en"].replace("R1.v1", "R1.v9", 1)))):
+            bad = copy.deepcopy(near)
+            change(bad)
+            self.assertIn(kind, {k for k, _ in validate_jtd.validate(bad)[0]}, kind)
 
     def test_heldout_split_has_unseen_compositions(self):
         pairs = {f"{k}:{t}" for k, t in HELDOUT_PAIRS}

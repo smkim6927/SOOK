@@ -95,12 +95,14 @@ def decide(data, outcomes):
 
 
 def resolve(data, known_at=None, *, anchor="policy", clauses=True, latest=False, corrections=True,
-            exclude=(), override=None):
+            exclude=(), override=None, partial=False):
     """Evaluate every rule and decision as known at `known_at`.
 
     Ablations (baselines only): `anchor="latest"` dates every rule by the latest known event;
     `clauses=False` ignores transitional, exemption and lenity clauses; `latest=True` takes each
-    rule's newest existing version; `corrections=False` ignores correction records. `exclude`
+    rule's newest existing version; `corrections=False` ignores correction records; `partial=True`
+    checks only the first event a transitional clause lists (a reader that does not combine all k - 1
+    conditions of an order-k clause). `exclude`
     drops corrections by id; `override` fixes the outcome of some rules (constraint tables).
     """
     dates, values, fixes = snapshot(data, known_at, corrections=corrections, exclude=exclude)
@@ -131,8 +133,9 @@ def resolve(data, known_at=None, *, anchor="policy", clauses=True, latest=False,
         if c["type"] == "exemption":
             met = outcome(c["rule"])
             return None if met == INSUFFICIENT else met
-        read.update(c["events"])
-        known = [None if dates[e] is None else dates[e] < start for e in c["events"]]
+        listed = c["events"][:1] if partial else c["events"]
+        read.update(listed)
+        known = [None if dates[e] is None else dates[e] < start for e in listed]
         return False if False in known else None if None in known else True
 
     def version(rid):

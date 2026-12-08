@@ -140,10 +140,13 @@ def summarize(rows, bins=10):
 
 
 def by_factor(rows, factor, field="joint"):
-    """{value: rate of `field`} grouping rows by a factor (e.g. "order" gives HDA(k)) or by "level"."""
+    """{value: rate of `field`} grouping rows by a factor (e.g. "order" gives HDA(k)), by "level", or
+    by a function of the row (rows it maps to None are left out)."""
     groups = defaultdict(list)
     for r in rows:
-        groups[r["level"] if factor == "level" else r["factors"][factor]].append(r[field])
+        value = factor(r) if callable(factor) else r["level"] if factor == "level" else r["factors"][factor]
+        if value is not None:
+            groups[value].append(r[field])
     return {v: _ratio(sum(g), len(g)) for v, g in sorted(groups.items(), key=lambda x: str(x[0]))}
 
 

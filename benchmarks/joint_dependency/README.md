@@ -4,6 +4,7 @@
 
 ```sh
 python scripts/build_jtd.py                      # data/processed/jtd/ (gitignore 대상), 약 20초
+python scripts/validate_jtd.py                    # 독립 검증, 실패 0이어야 본 실험 진행 (약 20초)
 python -m baselines.jtd_baselines --data data/processed/jtd --splits test_iid test_heldout
 PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 ```
@@ -39,7 +40,7 @@ PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 | 요인 | 정의 | sweep 값 (그 밖의 요인 고정) |
 |---|---|---|
 | events | 사건 수(2–20), 아무 규정도 읽지 않는 사건은 방해 사건 | 2, 4, 6, 8, 12, 16, 20 |
-| order (k) | 한 규정의 버전 선택이 직접 읽는 서로 다른 입력 수의 최댓값(기준 사건, 조항 사건, lenity 사건, 참조 규정의 요건) | 2, 3, 4, 5 (조항 1개, 복합 경과조치) |
+| order (k) | 한 규정의 버전 선택이 직접 읽는 서로 다른 입력 수의 최댓값(기준 사건, 조항 사건, lenity 사건, 참조 규정의 요건) | 2, 3, 4, 5 (조항 1개, 복합 경과조치, fires/near miss 50:50) |
 | depth | exemption 의존 사슬의 최대 길이 | 0, 1, 2, 3 (규정 gate×3+rate, 조항 3개 고정) |
 | versions | 규정당 버전 수 | 2, 3, 4, 5 |
 | exceptions | 조항 수(복합 경과조치는 1개로 셈) | 1, 2, 3, 4 |
@@ -47,6 +48,15 @@ PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 | missing | 날짜 없는 사건 수 = round(비율 × 사건 수), 전체 사건에서 균등 추출 | 0, .1, .2, .3, .5 (사건 10개) |
 
 기본 설정은 규정 2, 사건 6, 버전 3, depth 0, k 2, 조항 1, 정정 0, 누락 0이다. `tests`가 각 sweep에서 다른 요인(규정 종류 구성 포함)이 바뀌지 않음을 확인한다.
+
+### interaction order 통제
+
+k는 세기만 하지 않고 통제한다. 차수 k인 규정은 기준 사건, 참조 규정·lenity 사건 외의 나머지 입력을 **복합 경과조치** 하나("나열된 사건이 모두 이 버전 시행일 전이면 직전 버전")에 사건으로 나열한다(다른 입력이 기준 사건뿐이면 k−1개). 그대로 두면 k가 클수록 조항이 덜 적용되어 조항을 무시하는 방법이 높은 k에서 유리해진다(이전 버전에서 `independent`가 k 2→5에 85→100%). 그래서 k가 연구 변수인 곳(order sweep, test_heldout의 k=3–4)에서는 복합 조항이 평가되고 상태가 다음 둘 중 하나인 추출만 남긴다(색인으로 번갈아).
+
+- `fires`: 나열 사건이 모두 시행일 전. 어느 사건 하나를 시행일 뒤로 옮겨도 그 규정의 버전이 바뀐다.
+- `near_miss`: 정확히 하나만 시행일 전이 아님. 그 사건을 앞으로 옮기면 버전이 바뀌고, 나머지를 뒤로 옮기면 바뀌지 않는다.
+
+이 pivotal 조건은 생성기가 해석기로 실제 날짜를 옮겨 확인한다. lenity가 결과를 덮거나 날짜를 모르면 상태는 `None`이다. 복합 조항은 "k개 입력을 가진 첫 규정에서 사건을 가장 많이 나열한 경과조치(하나뿐일 때)"이고, 나열 사건은 그 규정이 다른 경로로 읽지 않는 사건에서만 고른다(참조 규정의 기준 사건 등은 제외). 그래야 버전 변화가 그 조항 때문이라고 말할 수 있다. 나열 순서는 섞는다(늦은 사건이 목록 끝에 몰리지 않게). 상태는 모든 사례(반사실 사본은 옮긴 날짜로 다시 계산)의 `factors["compound"]`에 기록되어 층화 보고에 쓴다.
 
 ## Gold
 
@@ -66,16 +76,32 @@ PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 | 파일 | 내용 |
 |---|---|
 | `train`, `dev`, `test_iid` | L1–L6 균등, k ≤ 2, depth ≤ 2, 학습에 보이는 kind:anchor 쌍만, seen 문형집 |
-| `test_heldout` | 짝수: k = 3–4(L4–L6), 홀수: 학습에 없는 쌍(`gate:signed`, `rate:executed`, `cap:filed`, L1–L6). `heldout` 태그로 구분 |
+| `test_heldout` | 짝수: k = 3–4(L4–L6, 복합 조항 fires/near miss 균형: L4는 목표 조건이 나누고 L5–L6는 번갈아), 홀수: 학습에 없는 쌍(`gate:signed`, `rate:executed`, `cap:filed`, L1–L6). `heldout` 태그로 구분 |
 | `test_iid-unseen`, `test_heldout-unseen` | 같은 사례를 unseen 문형집으로. 구성×표현 2×2 비교 |
 | `sweep-<factor>` | 위 통제 sweep, 값마다 100사례 |
 
 기본 크기(원 사례 기준): train 1,200, dev 300, test_iid 300, test_heldout 300. 반사실 사본을 더하면 각각 2배(2,400/600/600/600)이고 sweep은 3,200사례이다. seed는 `jtd/{seed}/{split}/{index}/{attempt}` 문자열로 정해지며 같은 seed는 같은 파일을 만든다. `manifest.json`에 설정, split·수준·요인별 개수, 파일 SHA-256이 있다.
 
+## 릴리스 검증 (`scripts/validate_jtd.py`)
+
+본 실험 전에 만든 파일 전체를 생성기와 해석기를 쓰지 않는 코드로 다시 검사한다. 입력은 저장된 문장을 엄격한 판독기로 읽은 구조이고, 라벨은 독립 검사기에서 나온다. 실패가 하나라도 있으면 종료 코드 1이다. 결과는 `validation.md`, `validation.json`(데이터 폴더).
+
+| 검사 | 내용 |
+|---|---|
+| text | 두 언어 문장 모두 `render.parse`로 읽은 구조가 저장된 `input`과 같음 |
+| labels | 그 구조에서 검사기가 낸 모든 gold 필드가 같고, 허용 버전 벡터가 하나뿐 |
+| factors | 사건·규정·버전·depth(반복 패스로 층을 매김, 순환이면 실패)·order(규정별 입력 집합)·조항·정정·누락 수를 다시 세어 `factors`와 같음 |
+| compound | 복합 조항 상태를 검사기 상태로 다시 계산. fires/near miss는 사건을 옮겨 검사기로 pivotal인지 확인(조항이 실제로 평가됐는지를 해석기 없이 행동으로 확인)해야 인정 |
+| closure | 그 규정의 입력 폐포(자기 입력 + exemption이 참조하는 규정의 입력) 밖 사건을 옮기면 버전이 절대 바뀌지 않음 |
+
+분포 보고: 파일별 수준·k·depth·복합 상태 개수, order sweep의 k별 복합 상태, 다른 구조 요인이 상수인지, 최신 버전과 gold가 같은 비율, D1 다수 라벨 비율, near miss에서 늦은 사건의 나열 위치와 유형.
+
+현재 결과(seed 911, 8,600사례): 실패 0. order sweep은 k마다 fires 50 / near miss 50, 다른 요인 상수, D1 다수 라벨 51–60%, 최신 버전 일치 0.35–0.42. 늦은 사건 위치는 대략 균등(k=5: 15/13/14/8)이지만 유형은 k마다 다르다(k=3에서 `approved` 31/50). 표면 단서 가능성은 아래 한계에 적었다.
+
 ## 지표 (`evaluation/joint_metrics.py`, `evaluation/calibration_metrics.py`)
 
 - 규정별 버전 정확도, **JVA**(버전 벡터 전체의 정확 일치, 허용 벡터 중 하나와 일치), 결정 정확도(라벨과 금액), joint exact match(버전과 결정 모두).
-- **HDA(k)**: `by_factor(rows, "order")`. 같은 함수로 수준과 모든 요인별 집계.
+- **HDA(k)**: `by_factor(rows, "order")`. 같은 함수로 수준과 모든 요인별 집계, 함수를 넘기면 k×복합 상태 같은 조합 집계.
 - **TCC**: contrast-set 일관성. 원 사례와 반사실 사본이 모두 joint exact일 때만 맞음. 바뀌는 쌍과 바뀌지 않는 쌍을 따로 보고.
 - **TCVR**: 검사 가능한 hard constraint 중 예측이 어긴 비율(유형별 포함). 해당 버전을 예측하지 않았거나 `insufficient`이면 검사 대상이 아니므로 보류는 위반이 아니다. 정확도와 함께 읽어야 한다.
 - 전파 precision/recall/F1(사례·정정·출력 ID 단위 micro)과 정정 집합 정확 일치율, 근거 F1(인용 ID micro).
@@ -84,16 +110,17 @@ PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 
 ## 진단 기준선 결과
 
-명령: `python scripts/build_jtd.py && python -m baselines.jtd_baselines --data data/processed/jtd --splits test_iid test_heldout` (seed 911, 1,200사례 = test_iid 600 + test_heldout 600, 반사실 포함).
+기준선은 해석기 규칙에서 한 부분씩 뺀다. `first_event`는 경과조치가 나열한 첫 사건만 확인한다(k−1개 조건을 결합하지 않는 판독기). 명령: `python scripts/build_jtd.py && python -m baselines.jtd_baselines --data data/processed/jtd --splits test_iid test_heldout` (seed 911, 1,200사례 = test_iid 600 + test_heldout 600, 반사실 포함).
 
 | method | version acc | JVA | decision acc | joint EM | TCVR | prop F1 | evidence F1 | TCC change | TCC no-change | Brier | ECE(10) | AURC |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | oracle | 100.0 | 100.0 | 100.0 | 100.0 | 0.0 | 100.0 | 100.0 | 100.0 | 100.0 | 0.000 | 0.000 | 0.000 |
-| latest_version | 32.6 | 21.3 | 45.0 | 21.3 | 56.5 | 3.6 | 13.1 | 0.0 | 25.6 | 0.141 | 0.144 | 0.629 |
-| single_anchor | 50.3 | 35.4 | 59.7 | 35.4 | 41.0 | 30.7 | 45.5 | 13.4 | 38.9 | 0.197 | 0.225 | 0.456 |
-| independent | 82.8 | 64.1 | 80.2 | 64.1 | 6.4 | 76.8 | 87.9 | 58.3 | 61.1 | 0.158 | 0.064 | 0.168 |
-| as_of_now | 98.4 | 96.0 | 96.8 | 96.0 | 1.5 | 99.7 | 100.0 | 93.1 | 94.1 | 0.033 | 0.032 | 0.002 |
-| stale | 89.8 | 84.4 | 80.3 | 79.8 | 5.2 | - | 92.5 | 83.0 | 75.9 | 0.033 | 0.074 | 0.034 |
+| latest_version | 32.0 | 21.6 | 43.9 | 21.6 | 57.9 | 6.0 | 11.4 | 0.0 | 26.2 | 0.141 | 0.149 | 0.623 |
+| single_anchor | 50.3 | 35.2 | 59.5 | 35.2 | 42.1 | 29.0 | 45.3 | 13.8 | 37.9 | 0.193 | 0.219 | 0.456 |
+| independent | 81.3 | 61.6 | 77.5 | 61.6 | 8.5 | 75.8 | 84.9 | 52.7 | 59.6 | 0.145 | 0.034 | 0.176 |
+| as_of_now | 98.4 | 96.0 | 96.8 | 96.0 | 1.5 | 99.4 | 100.0 | 93.3 | 94.0 | 0.033 | 0.032 | 0.002 |
+| stale | 89.7 | 84.2 | 80.6 | 79.8 | 5.2 | - | 93.1 | 83.0 | 75.7 | 0.035 | 0.077 | 0.033 |
+| first_event | 99.0 | 97.5 | 98.4 | 97.5 | 0.4 | 99.6 | 98.3 | 95.8 | 97.8 | 0.028 | 0.030 | 0.002 |
 
 수준별 joint exact match(%):
 
@@ -101,34 +128,41 @@ PYTHONPATH=.:src python -m unittest tests.test_joint_dependency
 |---|---|---|---|---|---|---|
 | cases | 150 | 150 | 150 | 250 | 250 | 250 |
 | oracle | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 |
-| latest_version | 55.3 | 64.7 | 18.7 | 16.4 | 2.0 | 0.8 |
-| single_anchor | 72.0 | 80.7 | 29.3 | 40.4 | 11.2 | 9.2 |
-| independent | 100.0 | 100.0 | 100.0 | 46.8 | 39.2 | 41.6 |
+| latest_version | 55.3 | 64.7 | 18.7 | 17.6 | 2.0 | 0.8 |
+| single_anchor | 72.0 | 80.7 | 29.3 | 42.0 | 10.4 | 7.2 |
+| independent | 100.0 | 100.0 | 100.0 | 44.8 | 34.8 | 36.0 |
 | as_of_now | 100.0 | 68.0 | 100.0 | 100.0 | 100.0 | 100.0 |
 | stale | 100.0 | 100.0 | 100.0 | 100.0 | 100.0 | 2.8 |
+| first_event | 100.0 | 100.0 | 100.0 | 92.8 | 98.0 | 97.2 |
 
-interaction order k별 joint exact match(%):
+test_heldout의 k×복합 상태별 joint exact match(%, 상태가 정의된 사례):
 
-| method | k=1 | k=2 | k=3 | k=4 |
-|---|---|---|---|---|
-| cases | 450 | 450 | 144 | 156 |
-| oracle | 100.0 | 100.0 | 100.0 | 100.0 |
-| latest_version | 46.2 | 6.0 | 6.2 | 7.7 |
-| single_anchor | 60.7 | 19.6 | 25.0 | 17.9 |
-| independent | 100.0 | 42.0 | 45.8 | 41.0 |
-| as_of_now | 89.3 | 100.0 | 100.0 | 100.0 |
-| stale | 100.0 | 67.3 | 68.8 | 67.3 |
+| method | k2 fires | k2 near miss | k3 fires | k3 near miss | k4 fires | k4 near miss |
+|---|---|---|---|---|---|---|
+| cases | 35 | 55 | 92 | 87 | 45 | 56 |
+| independent | 0.0 | 58.2 | 0.0 | 56.3 | 0.0 | 57.1 |
+| first_event | 100.0 | 100.0 | 100.0 | 92.0 | 100.0 | 58.9 |
+| stale | 88.6 | 85.5 | 71.7 | 60.9 | 71.1 | 64.3 |
 
-각 휴리스틱은 무시한 요소가 등장하는 수준에서만 무너진다: 최신 버전은 L1부터, 단일 기준일은 L3(다중 사건)부터, 독립 규정은 L4–L6(조항·의존), as-of-now는 L2(관측 기준일)만, 정정 무시는 L6만. 통제 sweep에서 `independent`는 depth 0→3에서 59→24%로 떨어지지만, k 2→5에서는 85→100%로 오히려 오른다(아래 한계 참고). confidence는 gold 없이 사례 구조만으로 정한 값이라(무시한 요소 수 n에 대해 1/(1+n)) 보정 지표의 동작 확인용이다.
+order sweep(k마다 100사례, fires 50 / near miss 50):
+
+| method | k=2 | k=3 | k=4 | k=5 | k=3–5 near miss |
+|---|---|---|---|---|---|
+| independent | 50.0 | 50.0 | 50.0 | 50.0 | 100 / 100 / 100 |
+| first_event | 100.0 | 68.0 | 70.0 | 65.0 | 36 / 40 / 30 |
+| latest_version | 9.0 | 16.0 | 15.0 | 19.0 | 32 / 30 / 38 |
+| single_anchor | 37.0 | 40.0 | 41.0 | 47.0 | 46 / 40 / 64 |
+
+각 휴리스틱은 무시한 요소가 등장하는 수준에서만 무너진다: 최신 버전은 L1부터, 단일 기준일은 L3(다중 사건)부터, 독립 규정은 L4–L6(조항·의존), as-of-now는 L2(관측 기준일)만, 정정 무시는 L6만, 첫 사건만 보는 판독기는 k ≥ 3의 near miss에서만. 통제 후 order sweep에서 `independent`는 k와 무관하게 50%(fires에서 0, near miss에서 100)로 평평하다. 이전 버전의 k 2→5에서 85→100% 상승은 통제로 사라졌다. `first_event`는 k=2(사건 하나)에서 100%, k ≥ 3의 near miss에서는 늦은 사건이 첫 자리에 올 확률 근처(기대 50/33/25%, 관측 36/40/30%)로 떨어진다. 셀당 50사례라 k=3–5 사이 차이는 잡음 범위다. depth sweep에서 `independent`는 depth 0→3에 52→24%로 떨어진다. confidence는 gold 없이 사례 구조만으로 정한 값이라(무시한 요소 수 n에 대해 1/(1+n)) 보정 지표의 동작 확인용이다.
 
 ## 알려진 한계와 검토할 설계 선택
 
-- **복합 경과조치와 k**: k를 조항 수와 분리하려고 k를 "모든 사건이 앞서면" 형태의 복합 조항으로 올린다. 사건이 많을수록 조항이 적용될 확률이 낮아져, 조항을 무시하는 방법이 k가 클수록 유리해진다. HDA(k)를 해석할 때는 조항 적용률(`gold.fired`)로 층화해야 한다.
+- **복합 경과조치와 k**: k를 "모든 사건이 앞서면" 형태의 복합 조항으로 올리고, k가 연구 변수인 곳에서는 fires/near miss를 50:50으로 통제한다(위 절). 그 밖의 split(train·dev·test_iid의 k ≤ 2)에서는 통제하지 않으므로 HDA(k)는 `factors["compound"]`로 층화해 읽는다. 통제 후에도 남는 차이: 최신 버전과 gold가 같은 비율이 k마다 0.35–0.42로 다르고(`latest_version` near miss 18→38%), near miss에서 늦은 사건의 유형 분포가 k마다 다르다. 유형으로 늦음을 맞히는 표면 단서가 될 수 있으므로 모델 결과는 사건 유형별로도 확인한다. 셀당 50사례는 k 간 작은 차이를 가르기에 부족하다(`--sweep 200` 권장).
 - 시행 종료일은 저장하지 않고 다음 버전으로 정한다. 일몰(공백 구간)은 없다.
 - 누락 날짜는 3치 논리로 처리하고 사건 순서로 추정하지 않는다. 생성된 사건은 실제로는 절차 순서를 따르므로, 순서 추론을 하는 모델은 규약상 틀린다(지시문에 명시).
 - 전파는 "정정 기록 전날 대비 당일"이다. 이후 기록과의 상호작용으로 "정정이 없었다면 지금"과 다를 수 있다. 정정 기록일은 다른 모든 기록보다 늦고 서로 다르다.
 - 근거 gold는 선언적 규칙(읽은 사건, 버전을 바꾼 조항, 관련 정정)이다. 인용 단위가 다른 합리적 근거는 감점된다.
 - hard constraint 중 `interval`은 조항이 없는 규정에서 버전 정확 일치와 같다. TCVR은 유형별로 읽는 것이 낫다.
 - kind:anchor 쌍만 held-out이다. 정책 조합(공출현)의 held-out은 아니다. depth 3은 sweep에만 있고 test_heldout에는 없다.
-- 반사실 이동은 사건 경계(절차상 이웃 사건) 안, ±120일로 제한된다. 바뀌는 쌍이 목표(50%)보다 조금 적다(test_iid 45%).
-- `pyproject.toml`의 패키지 목록에 `benchmarks.joint_dependency`가 없다(수정 범위 밖). 테스트와 스크립트는 저장소 루트를 경로에 넣어 실행한다.
+- 반사실 이동은 사건 경계(절차상 이웃 사건) 안, ±120일로 제한된다. 바뀌는 쌍이 목표(50%)보다 조금 적다(test_iid 136/300).
+- 복합 상태는 조항이 하나로 정해지고, 평가되고, pivotal일 때만 정의한다. 사건 하나를 나열한 조항이 같은 규정의 다른 버전에도 있거나, 조항이 평가되지 않았거나, 날짜를 모르면 `None`이다. 통제하지 않는 train의 k=2 사례는 대부분 `None`이라 층화 표본이 작다.
