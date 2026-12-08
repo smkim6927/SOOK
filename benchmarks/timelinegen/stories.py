@@ -11,6 +11,13 @@ correction reaches back past the as-known question's day (`early`) and one where
   distractors  retro + same-subject other-relation and other-subject same-relation records
   postpone     the correction moves the effective day later; a pair asks between the two days
   unlinked     a later notice restates the same effective day without a `supersedes` link
+  linked       the start is "the day before/after <event>", dated only by a later calendar note
+  followup     a later conflicting order for the same start: signed in one world, a draft in the other
+
+`linked` and `followup` (ported from the matched public-notice snapshots) use matched worlds:
+both worlds draw every gap and name from one family-level generator and differ only in the
+start's side of the asked day (`linked`) or the follow-up's status (`followup`); their probes
+carry `contrast` so the two worlds' answers can be scored as one unit.
 
 Besides the switching triplet and the as-known pair, each story has two valid-time pairs at one
 cutoff: the conditional exception's last day against the first day after it, and the day before
@@ -19,22 +26,26 @@ the first record (abstain) against the first record's day.
 from datetime import date, timedelta
 from random import Random
 
-from benchmarks.schema import Episode, MemoryRecord, Probe, Query
+from benchmarks.schema import EVENT, Episode, MemoryRecord, Probe, Query
 
 PLACES = ("Alder", "Birch", "Cedar", "Elm", "Fir", "Hazel", "Maple", "Pine", "Willow",
           "Aspen", "Beech", "Larch", "Rowan", "Spruce", "Yew")
 RELATIONS = ("pickup bay", "handover desk", "collection site", "delivery point",
              "loading dock", "return counter")
 CONDITIONS = ("night", "weekend", "holiday")
-STORIES = ("retro", "chain", "distractors", "postpone", "unlinked")
+STORIES = ("retro", "chain", "distractors", "postpone", "unlinked", "linked", "followup")
+MATCHED = ("linked", "followup")
+EVENTS = ("dock inspection", "staff briefing", "floor survey", "shift handover", "safety review")
 
 
 class World:
     def __init__(self, family_id, story, seed, crosses, source):
         self.rng = Random(f"stories/{story}/{seed}/{family_id}/{crosses}")
-        self.anchor = date(2020, 1, 1) + timedelta(days=self.rng.randrange(2400))
+        self.shared = Random(f"stories/{story}/{seed}/{family_id}/matched")  # same in both worlds
+        draw = self.shared if story in MATCHED else self.rng
+        self.anchor = date(2020, 1, 1) + timedelta(days=draw.randrange(2400))
         self.subject = f"Service {family_id.rsplit('-', 1)[1]}"
-        self.relation = self.rng.choice(RELATIONS)
+        self.relation = draw.choice(RELATIONS)
         self.family_id = family_id
         self.world = f"{family_id}-{'early' if crosses else 'late'}"
         self.source = source
@@ -46,18 +57,23 @@ class World:
         return self.anchor + timedelta(days=offset)
 
     def add(self, key, value, start, written, end=None, revokes=None, condition=None,
-            subject=None, relation=None):
+            subject=None, relation=None, status=None, anchor=None):
         used = set(self.ids.values())
         while (memory_id := f"m{self.rng.randrange(1000, 99999)}") in used:
             pass
         self.ids[key] = memory_id
         subject = subject or self.subject
         relation = relation or self.relation
-        text = f"The {relation} for {subject} is {value}." + (f" Applies on {condition} shifts." if condition else "")
+        if relation == EVENT:
+            text = f"The {subject} took place on {self.day(start)}."
+        else:
+            text = (("Draft: " if status == "draft" else "") + f"The {relation} for {subject} is {value}."
+                    + (f" Applies on {condition} shifts." if condition else "")
+                    + (f" Starts relative to the {anchor}." if anchor else ""))
         self.records.append(MemoryRecord(memory_id, subject, relation, value, text, self.day(start),
                                          self.day(end) if end is not None else None, self.day(written),
                                          self.ids.get(revokes), f"{self.family_id}/notice/{memory_id}",
-                                         condition))
+                                         condition, status, anchor))
 
     def block(self, *probes):
         """Each probe is (kind, valid, known, gold key, options); one block shares its order."""
@@ -80,7 +96,7 @@ class World:
             stale = tuple(r.memory_id for r in self.records if r.subject == self.subject
                           and r.recorded_at <= query.known_at and r.memory_id != target)
             probes.append(Probe(query, kind, target, stale, options.get("switch"), options.get("pair"),
-                                options.get("react", False), options.get("vpair")))
+                                options.get("react", False), options.get("vpair"), options.get("contrast")))
         return Episode(self.world, self.family_id, split, self.source, tuple(self.records), tuple(probes))
 
 
@@ -181,6 +197,58 @@ def unlinked(w, crosses):
             q("historical", 0, n2, "original", vpair="start"))
 
 
+def linked(w, crosses):
+    """`crosses`: the event-dated start falls on (early) or after (late) the asked day."""
+    rng = w.shared
+    old, new, extra = rng.sample(PLACES, 3)
+    event, other = rng.sample(EVENTS, 2)
+    offset = rng.choice((-1, 1))          # the day after (+1) or before (-1) the event
+    v = rng.randint(6, 12)                # asked day
+    c = v - 1 if crosses else v + 1       # start
+    n = v + rng.randint(2, 5)             # the order arrives after the asked day (retroactive)
+    cal = n + rng.randint(1, 3)           # the calendar note that dates the event arrives later
+    h = rng.randint(1, v - 2)
+    t = cal + rng.randint(1, 3)
+    other_day = c - offset + rng.choice((-4, -3, 3, 4))
+    w.add("original", old, 0, 0)
+    w.add("unrelated", extra, 0, rng.randint(1, t), subject=f"{w.subject} annex")
+    w.add("order", new, c, n, anchor=event)
+    w.add("event", "held", c - offset, cal, end=c - offset + 1, subject=event, relation=EVENT)
+    w.add("other_event", "held", other_day, cal, end=other_day + 1, subject=other, relation=EVENT)
+    # Before the calendar note the order is known but its start is not.
+    w.block(q("historical", v, cal - 1, "original", pair="calendar"),
+            q("revision", v, cal, "order" if crosses else "original", pair="calendar", contrast="calendar"))
+    w.block(q("current", t, t, "order", switch="switch"),
+            q("historical", h, t, "original", switch="switch", react=True),
+            q("current", t, t, "order", switch="switch"))
+    w.block(q("unknown", -rng.randint(1, 30), t, None, vpair="start"),
+            q("historical", 0, t, "original", vpair="start"))
+
+
+def followup(w, crosses):
+    """`crosses`: the later conflicting order is signed (early) or a draft (late)."""
+    rng = w.shared
+    old, new, alternate, extra = rng.sample(PLACES, 4)
+    c = rng.randint(4, 8)                 # both orders' start
+    v = c + rng.randint(0, 3)             # asked day
+    n = rng.randint(1, c)                 # the signed update arrives
+    k = v + rng.randint(1, 4)             # the follow-up arrives after the asked day
+    h = rng.randint(1, c - 1)
+    t = k + rng.randint(1, 3)
+    w.add("original", old, 0, 0)
+    w.add("unrelated", extra, 0, rng.randint(1, t), subject=f"{w.subject} annex")
+    w.add("update", new, c, n)
+    w.add("followup", alternate, c, k, status=None if crosses else "draft")
+    now = "followup" if crosses else "update"
+    w.block(q("historical", v, k - 1, "update", pair="followup"),
+            q("revision", v, k, now, pair="followup", contrast="followup"))
+    w.block(q("current", t, t, now, switch="switch"),
+            q("historical", h, t, "original", switch="switch", react=True),
+            q("current", t, t, now, switch="switch"))
+    w.block(q("unknown", -rng.randint(1, 30), t, None, vpair="start"),
+            q("historical", 0, t, "original", vpair="start"))
+
+
 def make_story(family_id, story, seed, crosses, split, *, source="timelinegen", shuffle=True):
     w = World(family_id, story, seed, crosses, source)
     if story in ("retro", "distractors", "postpone"):
@@ -189,6 +257,10 @@ def make_story(family_id, story, seed, crosses, split, *, source="timelinegen", 
         chain(w, crosses)
     elif story == "unlinked":
         unlinked(w, crosses)
+    elif story == "linked":
+        linked(w, crosses)
+    elif story == "followup":
+        followup(w, crosses)
     else:
         raise ValueError(f"unknown story {story}")
     return w.episode(split, shuffle)

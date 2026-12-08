@@ -1,8 +1,18 @@
-"""JSONL contract. Dates are calendar days; validity uses [from, until)."""
+"""JSONL contract. Dates are calendar days; validity uses [from, until).
+
+Two time axes: valid time (`valid_from`, `valid_until`) and record time (`recorded_at`, when
+the system could first know the record). `status` "draft" marks a record that is kept but not
+in force. `anchor` names an event whose record dates this one's start (`valid_from` is the
+resolved day); until a record of that event is known, the start is unknown as known then.
+Event records use relation `EVENT`, the event as subject and its day as `valid_from`.
+"""
 from dataclasses import asdict, dataclass
 from datetime import date
 import json
 from pathlib import Path
+
+
+EVENT = "event"
 
 
 @dataclass(frozen=True)
@@ -18,6 +28,8 @@ class MemoryRecord:
     supersedes: str | None
     source_id: str
     condition: str | None = None
+    status: str | None = None
+    anchor: str | None = None
 
     def applies(self, when):
         return self.valid_from <= when and (self.valid_until is None or when < self.valid_until)
@@ -44,6 +56,7 @@ class Probe:
     bitemporal_pair: str | None = None
     reactivation: bool = False
     valid_time_pair: str | None = None
+    contrast: str | None = None  # the same probe in the matched other world of a family
 
 
 @dataclass(frozen=True)

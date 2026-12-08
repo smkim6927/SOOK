@@ -5,7 +5,8 @@ from pathlib import Path
 
 
 @contextmanager
-def tracking(name, output, config):
+def tracking(name, output, config, **options):
+    """A W&B run (None when tracking is off); `options` go to wandb.init (group, job_type, id, ...)."""
     mode = os.environ.get("WANDB_MODE")
     if mode is None:
         mode = "online" if os.getenv("WANDB_PROJECT") or os.getenv("WANDB_API_KEY") else "disabled"
@@ -19,7 +20,7 @@ def tracking(name, output, config):
     directory = Path(os.environ.get("WANDB_DIR", output))
     directory.mkdir(parents=True, exist_ok=True)
     with wandb.init(project=os.environ.get("WANDB_PROJECT", "SOOK"), mode=mode,
-                    dir=str(directory), name=name, config=config) as run:
+                    dir=str(directory), name=name, config=config, **options) as run:
         yield run
 
 

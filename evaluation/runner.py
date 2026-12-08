@@ -1,13 +1,23 @@
 """Run selectors on the same public observations. Only the oracle receives gold."""
 import json
 
+from baselines.nl import NL_BASELINES, blind
 from baselines.selectors import BASELINES
+from evaluation.factors import deciding_factor
 from evaluation.metrics import EpisodeMetrics
 from sook.memory import LatestOnlyBank, MemoryBank
 from sook.tracking import advance, log_scores, progress, reporting_interval
 
 
+# Methods that read the structured fields. Notice data hides them from selectors; only the
+# Temporal Resolver may read them there, as the structure oracle.
+FIELD_READERS = (set(BASELINES) - {"temporal_resolver"}) | {"sook_gate"}
+
+
 def run_episode(episode, method, gate=None):
+    if episode.source.endswith("-nl") and method in FIELD_READERS:
+        raise ValueError(f"{method} reads structured fields, which notice data hides; "
+                         f"use a notice reader ({', '.join(NL_BASELINES)}) or a text-mode selector")
     bank = LatestOnlyBank() if method == "hard_forgetting" else MemoryBank()
     pending = iter(sorted(episode.records, key=lambda r: r.recorded_at))
     upcoming = next(pending, None)
@@ -23,6 +33,12 @@ def run_episode(episode, method, gate=None):
             if gate is None:
                 raise ValueError(f"{method} needs a selector")
             selected = gate.select(records, query)
+        elif method == "llm_reader":
+            if gate is None:
+                raise ValueError("llm_reader needs a reader")
+            selected = gate.select([blind(r) for r in records], query)
+        elif method in NL_BASELINES:
+            selected = NL_BASELINES[method]([blind(r) for r in records], query)
         else:
             selected = BASELINES[method](records, query)
         # The trace may contain evaluation labels; it is never input to another turn.
@@ -40,7 +56,10 @@ def run_episode(episode, method, gate=None):
             "gold_value": truth, "answer": answer,
             "has_competitor": bool(probe.suppressed_ids), "leaked": selected in probe.suppressed_ids,
             "switch": probe.switch_group, "pair": probe.bitemporal_pair, "valid_pair": probe.valid_time_pair,
+            "contrast": probe.contrast,
             "reactivation": probe.reactivation, "bank_size": len(records),
+            "factor": deciding_factor([r for r in episode.records if r.recorded_at <= query.known_at],
+                                      query, probe.gold_id),
         }
         if method in ("qwen_base", "paired_sft"):
             row["input_tokens"] = gate.input_tokens
