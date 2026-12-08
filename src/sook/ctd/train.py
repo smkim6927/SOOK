@@ -7,10 +7,16 @@ Run folder: <output>/<run id>, run id = ctd-<track>-<representation>-<interactio
 (a changed setting never reuses another run's folder or W&B run). It holds config.json,
 provenance.json (repo commit, encoder and its revision, data manifest hash, scorer and metric
 versions), checkpoints/last.pt and best.pt, calibration.pt, eval/<split>/{metrics.json,
-predictions.jsonl} and summary.json. An existing last.pt of the same configuration is resumed
-(model, optimiser, scheduler, epoch, position in the epoch and random states), so an interrupted
-run continues where it stopped. Progress bars show the time left; W&B (opt-in, sook.tracking) gets
-losses, learning rate, gradient norm, GPU memory, step time, dev metrics and the final metrics.
+predictions.jsonl} and summary.json. An existing last.pt of the same configuration is resumed:
+model, optimiser, scheduler, stage, epoch, position in the epoch, best dev score, random states and
+the frozen references of the preference objectives (the initial projection for TPOUR, the reasoner
+as it was when the reasoning stage began for set preference), so a resumed run never rebuilds a
+reference from weights that have already been trained. The end-of-epoch checkpoint is written after
+that epoch's dev evaluation, so an interruption never skips one. An interrupted run ends with the
+same weights as an uninterrupted one (tests/test_ctd_resume.py). Mixed precision is bf16 autocast
+without a gradient scaler, so it has no state of its own. Progress bars show the time left; W&B
+(opt-in, sook.tracking) gets losses, learning rate, gradient norm, GPU memory, step time, dev metrics
+and the final metrics.
 
 Stages:
   1. representation pretraining (pretrain_epochs > 0 and representation contrastive,
@@ -84,20 +90,36 @@ def schedule(optimizer, total, warmup):
     return torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
 
-def state(model, optimizer, sched, epoch, batch, step, best, config, stage):
+def frozen_copy(module):
+    """A frozen reference: a copy that is never trained."""
+    copy_ = copy.deepcopy(module).eval()
+    for p in copy_.parameters():
+        p.requires_grad_(False)
+    return copy_
+
+
+def state(model, optimizer, sched, epoch, batch, step, best, config, stage, references):
     return {"model": model.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": sched.state_dict(),
             "epoch": epoch, "batch": batch, "step": step, "best": best, "digest": config.digest(), "stage": stage,
+            "references": {k: m.state_dict() for k, m in references.items() if m is not None},
             "rng": {"python": random.getstate(), "torch": torch.get_rng_state(),
                     "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}}
 
 
-def restore(path, model, optimizer, sched, config):
+def restore(path, model, optimizer, sched, config, references):
+    """Load last.pt into the model, optimiser and scheduler, its frozen references into `references`
+    (a reference that the checkpoint holds is rebuilt from it, never from the current weights) and
+    restore the random states."""
     saved = torch.load(path, weights_only=False)
     if saved["digest"] != config.digest():
         raise RuntimeError(f"{path} belongs to another configuration")
     model.load_state_dict(saved["model"])
     optimizer.load_state_dict(saved["optimizer"])
     sched.load_state_dict(saved["scheduler"])
+    for name, weights in saved.get("references", {}).items():
+        if references.get(name) is None:
+            references[name] = frozen_copy(model if name == "reasoner" else model.encoder.semantic)
+        references[name].load_state_dict(weights)
     random.setstate(saved["rng"]["python"])
     torch.set_rng_state(saved["rng"]["torch"])
     if saved["rng"]["cuda"] is not None and torch.cuda.is_available():
@@ -171,9 +193,10 @@ def reasoning_loss(model, batch, config, reference=None):
         parts["set_preference"] = config.set_preference * losses.set_preference(logits, batch.positives, ref_logits,
                                                                                config.beta)
     total = sum(parts.values())
+    values = {k: float(v.detach()) for k, v in parts.items()}
     if not torch.isfinite(total):
-        raise FloatingPointError(f"non-finite loss: { {k: float(v) for k, v in parts.items()} }")
-    return total, {k: float(v) for k, v in parts.items()}
+        raise FloatingPointError(f"non-finite loss: {values}")
+    return total, values
 
 
 def batches(n, size, seed, epoch):
@@ -222,26 +245,23 @@ def train(config, output, *, max_steps=None):
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
     sched = schedule(optimizer, total, config.warmup)
     epoch, start_batch, step, best = 0, 0, 0, -1.0
+    # frozen references of the preference objectives, made from the initial weights (TPOUR) or when the
+    # reasoning stage begins (set preference), kept in every checkpoint and restored from it
+    references = {"projection": frozen_copy(model.encoder.semantic) if pre and config.representation == "tpour"
+                  else None, "reasoner": None}
     last = folder / "checkpoints" / "last.pt"
     if last.exists():
-        saved = restore(last, model, optimizer, sched, config)
+        saved = restore(last, model, optimizer, sched, config, references)
         epoch, start_batch, step, best = saved["epoch"], saved["batch"], saved["step"], saved["best"]
         print(f"resumed {last} at epoch {epoch}, batch {start_batch}, step {step}", flush=True)
-    reference_projection = copy.deepcopy(model.encoder.semantic).eval() if pre else None
-    if reference_projection is not None:
-        for p in reference_projection.parameters():
-            p.requires_grad_(False)
-    reference_model = None
     use_amp = config.amp and device == "cuda"
     rid = run_id(config)
     stopped = False
     with tracking(rid, folder, config.to_dict(), group="ctd", job_type="train", id=rid, resume="allow") as wb:
         for ep in range(epoch, pre + config.epochs):
             stage = "pretrain" if ep < pre else "reason"
-            if stage == "reason" and config.set_preference > 0 and reference_model is None:
-                reference_model = copy.deepcopy(model).eval()
-                for p in reference_model.parameters():
-                    p.requires_grad_(False)
+            if stage == "reason" and config.set_preference > 0 and references["reasoner"] is None:
+                references["reasoner"] = frozen_copy(model)   # the model as the reasoning stage begins
             model.train()
             plan = batches(len(train_ex), config.batch_size, config.seed, ep)
             with progress(len(plan), f"{stage} epoch {ep + 1}/{pre + config.epochs}", "batch") as bar:
@@ -252,10 +272,11 @@ def train(config, output, *, max_steps=None):
                     chunk = [train_ex[i] for i in plan[b_i]]
                     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                         if stage == "pretrain":
-                            loss = pretrain_batch(model, chunk, cache, config, reference_projection)
-                            parts = {"pretrain": float(loss)} if loss is not None else {}
+                            loss = pretrain_batch(model, chunk, cache, config, references["projection"])
+                            parts = {"pretrain": float(loss.detach())} if loss is not None else {}
                         else:
-                            loss, parts = reasoning_loss(model, collate(chunk, cache).to(device), config, reference_model)
+                            loss, parts = reasoning_loss(model, collate(chunk, cache).to(device), config,
+                                                         references["reasoner"])
                     if loss is not None:
                         optimizer.zero_grad(set_to_none=True)
                         loss.backward()
@@ -264,23 +285,22 @@ def train(config, output, *, max_steps=None):
                     sched.step()
                     step += 1
                     if wb is not None and loss is not None:
-                        wb.log({**{f"train/{k}": v for k, v in parts.items()}, "train/loss": float(loss),
+                        wb.log({**{f"train/{k}": v for k, v in parts.items()}, "train/loss": float(loss.detach()),
                                 "train/lr": sched.get_last_lr()[0], "train/grad_norm": float(norm),
                                 "train/step_seconds": time.time() - began, "train/epoch": ep,
                                 **({"gpu/max_memory_gb": torch.cuda.max_memory_allocated() / 2**30}
                                    if device == "cuda" else {})}, step=step)
                     if bar is not None:
                         bar.update(1)
-                        bar.set_postfix(loss=f"{float(loss):.3f}" if loss is not None else "-")
+                        bar.set_postfix(loss=f"{float(loss.detach()):.3f}" if loss is not None else "-")
                     if step % config.checkpoint_every == 0 or (max_steps and step >= max_steps):
-                        save(state(model, optimizer, sched, ep, b_i + 1, step, best, config, stage), last)
+                        save(state(model, optimizer, sched, ep, b_i + 1, step, best, config, stage, references), last)
                     if max_steps and step >= max_steps:
                         stopped = True
                         break
             if stopped:
                 break
             start_batch = 0
-            save(state(model, optimizer, sched, ep + 1, 0, step, best, config, stage), last)
             if stage == "reason" and (ep + 1 - pre) % config.eval_every == 0:
                 dev_cases = splits[config.dev_split]
                 _, dev, _ = evaluate(model, dev_cases, data[config.dev_split][0], cache, batch_size=config.batch_size,
@@ -295,7 +315,8 @@ def train(config, output, *, max_steps=None):
                     best = score
                     save({"model": model.state_dict(), "epoch": ep + 1, "dev_joint": score, "digest": config.digest()},
                          folder / "checkpoints" / "best.pt")
-                    save(state(model, optimizer, sched, ep + 1, 0, step, best, config, stage), last)
+            # after the dev evaluation: a run interrupted during it redoes the epoch's end, never skips it
+            save(state(model, optimizer, sched, ep + 1, 0, step, best, config, stage, references), last)
         if stopped:
             return folder
         finish(config, folder, model, cache, splits, data, device, wb)
