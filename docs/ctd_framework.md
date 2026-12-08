@@ -34,8 +34,8 @@
 | FiscalQA Pro (CC BY 4.0) | 연결됨. lock에 SHA-256 고정 | `fetch_external.py --datasets fiscalqa`, `-m benchmarks.adapters.fiscalqa`, `-m evaluation.retrieval_eval --data data/processed/fiscalqa --date-filter --group-field cid` | 버전 정확도(success@1), 조문 정확도(group@1), nDCG@10 |
 | TEMPO (HF, 학습 split 없음) | 변환기 작성. A100에서 실행 | `scripts/fetch_tempo.py`, `retrieval_eval` | nDCG@10, Recall (시간 지표 제외) |
 | TGQA (MIT), CoTempQA | LLM 실행기 작성. A100에서 실행 | `-m evaluation.temporal_qa` | EM, token F1, 집합 EM/F1 |
-| SOOK-KR (legalize-kr) | 구축 중 | `scripts/build_kr_law.py` | 버전 ID, 공동 버전(JVA), BEIR |
-| SOOK-JTD | 구축 중 | `scripts/build_jtd.py` | JVA, HDA(k), TCC, TCVR, 전파 F1, Brier·ECE·AURC |
+| SOOK-KR (legalize-kr, `69d0128`) | 구축됨 (`dcfbd8b`) | `scripts/build_kr_law.py` | 버전 ID, 공동 버전(JVA), BEIR |
+| SOOK-JTD | 구축됨 (`6e0e15a`) | `scripts/build_jtd.py` | JVA, HDA(k), TCC, TCVR, 전파 F1, Brier·ECE·AURC |
 | Complex-TR (CC BY-SA, 15.6GB) | 보류. 파일과 split 대응이 미확인 | — | Set Acc, Answer F1 (구분자 ` $and `) |
 
 ### 첫 측정 (12/8, CPU, 이 컨테이너)
@@ -50,6 +50,32 @@ FiscalQA Pro의 209문항을 BM25로 측정했다. 대상은 32,436개 조문 �
 - 날짜를 보지 않는 검색기는 조문은 대부분 찾는다. 하지만 버전은 거의 맞히지 못한다.
 - 날짜 필터 하나로 버전 정확도가 0.79까지 오른다. 남은 오차는 대부분 조문을 찾는 데서 나온다(0.799).
 - 이는 FiscalQA 논문이 단일 기준 날짜 버전 선택에서 보고한 결과와 같은 방향이다. 그래서 학습 필요성은 단일 날짜에서는 주장하지 않는다. 기준 시점 결정과 공동 적용에서 본다.
+
+### SOOK-KR test (BM25, CPU, 12/8)
+
+test는 보류된 법령 4개(8,355 qrels)이다. success@1은 버전 정확도, group@1은 조문 정확도이다.
+
+| 과제 | BM25 버전 | BM25 조문 | +날짜 필터 버전 |
+|---|---|---|---|
+| T1 시점별 버전 | 0.229 | 0.859 | 0.806 |
+| T2 as-known | 0.235 | 0.851 | 0.567 (아래 주의) |
+| T3 법률–시행령 | 0.214 | 0.866 | 0.781 |
+| T4 기준 시점 | 0.140 | 0.963 | 0.841 |
+
+- 주의: T2의 날짜 필터 값은 과소평가된 것이다. as-known에서는 관측일에 아직 공포되지 않은 후속 판본이 직전 판본의 종료일을 정하면 안 된다. 그런데 지금 필터는 그 종료일을 그대로 쓴다. 고칠 때까지 T2 필터 값은 쓰지 않는다.
+- T4의 필터는 질의에 적힌 기준일을 쓴다. 그래서 기준 시점을 이미 안다고 가정한 값이다. 기준 시점을 모델이 정하는 조건은 아직 측정하지 않았다.
+
+### SOOK-JTD 진단 기준선 (test_iid + test_heldout 1,200사례, joint EM %)
+
+| 기준선 | 전체 | L1 | L2 | L3 | L4 | L5 | L6 |
+|---|---|---|---|---|---|---|---|
+| 최신 버전 | 21.3 | 55.3 | 64.7 | 18.7 | 16.4 | 2.0 | 0.8 |
+| 단일 기준점 | 35.4 | 72.0 | 80.7 | 29.3 | 40.4 | 11.2 | 9.2 |
+| 규칙별 독립 | 64.1 | 100 | 100 | 100 | 46.8 | 39.2 | 41.6 |
+| 관측 시점 무시 | 96.0 | 100 | 68.0 | 100 | 100 | 100 | 100 |
+| 정정 무시 | 79.8 | 100 | 100 | 100 | 100 | 100 | 2.8 |
+
+각 휴리스틱은 무시하는 요인이 처음 등장하는 수준에서 무너진다. 그래서 수준 설계가 원인을 가른다. 다만 k sweep은 현재 생성 방식 때문에 해석할 수 없다. k를 올리면 조항 적용률이 떨어지기 때문이다(`benchmarks/joint_dependency/README.md` 한계 1). 생성 방식을 수정하기 전에는 HDA(k)를 근거로 쓰지 않는다.
 
 ## 4. 지표
 
