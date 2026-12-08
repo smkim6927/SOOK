@@ -271,24 +271,30 @@ def compare(run_a, run_b, splits, metric="joint"):
     return results
 
 
+def check_run(run, encoder):
+    """Refuse to evaluate or probe a trained run with another featurisation or encoder revision than it
+    was trained with (runs from before data.FEATURES existed used ctd-features-v1)."""
+    from sook.ctd.data import FEATURES
+    provenance = json.loads((Path(run) / "provenance.json").read_text(encoding="utf-8"))
+    trained = provenance.get("features", "ctd-features-v1")
+    if trained != FEATURES:
+        raise RuntimeError(f"{run} was trained on features {trained}, this code makes {FEATURES}: train a new run")
+    if encoder.revision != provenance.get("encoder_revision"):
+        raise RuntimeError(f"{run} was trained with encoder revision {provenance.get('encoder_revision')}, "
+                           f"not {encoder.revision}")
+
+
 def evaluate_run(run, track="structured", transcriptions="", splits=None):
     """Evaluate a trained run on a track; returns {split: metrics}."""
     from sook.ctd.config import Config
     from sook.ctd.data import load_examples, read_transcriptions
     from sook.ctd.encoder import EmbeddingCache, build_encoder
     from sook.ctd.model import CTDModel
-    from sook.ctd.data import FEATURES
     run = Path(run)
     config = Config.load(run / "config.json")
-    provenance = json.loads((run / "provenance.json").read_text(encoding="utf-8"))
-    if provenance.get("features", "ctd-features-v1") != FEATURES:   # runs before FEATURES existed used v1
-        raise RuntimeError(f"{run} was trained on features {provenance.get('features', 'ctd-features-v1')}, "
-                           f"this code makes {FEATURES}: train a new run")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = build_encoder(config)
-    if encoder.revision != provenance.get("encoder_revision"):
-        raise RuntimeError(f"{run} was trained with encoder revision {provenance.get('encoder_revision')}, "
-                           f"not {encoder.revision}")
+    check_run(run, encoder)
     cache = EmbeddingCache(encoder, config.cache)
     model = CTDModel(encoder.dim, config).to(device)
     model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", weights_only=False)["model"])

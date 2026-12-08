@@ -37,6 +37,7 @@ import torch
 from sook.ctd.config import Config
 from sook.ctd.data import COL, ROLES, load_examples
 from sook.ctd.encoder import EmbeddingCache, build_encoder
+from sook.ctd.evaluate import check_run
 from sook.ctd.model import CTDModel, collate
 
 
@@ -152,6 +153,7 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = build_encoder(config)
+    check_run(args.run, encoder)
     cache = EmbeddingCache(encoder, config.cache)
     lines = (Path(config.data) / f"{args.split}.jsonl").read_text(encoding="utf-8").splitlines()
     cases = [json.loads(line) for line in lines[: args.limit]]
