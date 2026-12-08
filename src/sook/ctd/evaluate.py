@@ -10,6 +10,8 @@ structure an LLM transcribed from the text (nl_extracted), which is reported as 
 reply could not be used counts as wrong on nl_extracted), so the two tracks compare one to one.
 
 Reported per split (metrics.json), never mixing tracks or calling a hybrid method neural:
+  inputs        cases and invalid inputs (no usable observable record, e.g. an unusable transcription);
+                an invalid input predicts nothing and counts as wrong in every rate
   neural        version accuracy, joint version accuracy (JVA), D1 / D2 label accuracy of the
                 decision head (labels only: the head predicts no amounts)
   hybrid        joint_metrics.summarize with decisions executed from the predicted versions
@@ -117,7 +119,10 @@ def evaluate(model, cases, examples, cache, calibrators=None, *, batch_size=16, 
     conf = confidences(preds, calibrators or {})
     for row, c in zip(rows, conf.get("raw", [])):
         row["confidence"] = c
-    metrics = {"cases": len(rows), "hybrid": summarize(rows, bins)}
+    invalid = sum(not ex.valid for ex in examples)
+    # an invalid input (no usable record) predicts nothing and is scored as wrong in every rate below
+    metrics = {"cases": len(rows), "inputs": {"cases": len(examples), "invalid": invalid},
+               "hybrid": summarize(rows, bins)}
     metrics["neural"] = neural_metrics(preds, by_id, rows)
     metrics["candidates"] = candidate_metrics(preds, by_id)
     metrics["extended"] = extended_metrics(rows, answers, by_id)
@@ -297,8 +302,8 @@ def evaluate_run(run, track="structured", transcriptions="", splits=None):
         write(run / f"eval-{track}" / split, rows, metrics, preds)
         cache.save()
         out[split] = metrics
-        print(f"{track}/{split}: joint {metrics['hybrid']['joint']['rate']:.3f}, JVA {metrics['neural']['jva']:.3f}",
-              flush=True)
+        print(f"{track}/{split}: joint {metrics['hybrid']['joint']['rate']:.3f}, JVA {metrics['neural']['jva']:.3f}, "
+              f"invalid inputs {metrics['inputs']['invalid']}/{metrics['inputs']['cases']}", flush=True)
     return out
 
 

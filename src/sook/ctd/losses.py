@@ -22,29 +22,38 @@ Representation pretraining (document level, as in TPOUR; implemented independent
 import torch
 import torch.nn.functional as F
 
+NEG = -1e9  # padding and excluded entries: exp(NEG) = 0 and the gradient stays finite (unlike -inf - -inf)
+
 
 def group_mask(logits):
     return torch.isfinite(logits)
 
 
+def finite(logits):
+    """-inf (padding) replaced by a large finite negative number."""
+    return logits.masked_fill(~torch.isfinite(logits), NEG)
+
+
 def joint_ce(logits, positives, group_case):
-    """Mean over cases of the summed per-rule cross entropy (the first acceptable candidate is the target)."""
-    valid = positives.sum(-1) > 0
-    if not valid.any():
-        return logits.sum() * 0.0
+    """Mean over cases of the summed per-rule cross entropy (the first acceptable candidate is the target).
+    A rule without an acceptable candidate in its pool (e.g. a transcription that lost the gold version)
+    gives no gradient here; evaluation still counts it as wrong."""
     target = positives.argmax(-1)
-    loss = F.cross_entropy(logits[valid], target[valid], reduction="none")
+    valid = (positives.sum(-1) > 0) & group_mask(logits).gather(-1, target.unsqueeze(-1)).squeeze(-1)
+    if not valid.any():
+        return finite(logits).sum() * 0.0
+    loss = F.cross_entropy(finite(logits[valid]), target[valid], reduction="none")
     cases = group_case[valid]
     per_case = torch.zeros(int(group_case.max()) + 1, device=logits.device).index_add(0, cases, loss)
     return per_case[torch.unique(cases)].mean()
 
 
 def multi_positive(logits, positives, tau=1.0):
-    valid = positives.sum(-1) > 0
+    valid = ((positives > 0) & group_mask(logits)).any(-1)
     if not valid.any():
-        return logits.sum() * 0.0
-    scaled = logits[valid] / tau
-    pos = scaled.masked_fill(positives[valid] <= 0, float("-inf"))
+        return finite(logits).sum() * 0.0
+    scaled = finite(logits[valid]) / tau
+    pos = scaled.masked_fill((positives[valid] <= 0) | ~group_mask(logits[valid]), NEG)
     return (torch.logsumexp(scaled, -1) - torch.logsumexp(pos, -1)).mean()
 
 
@@ -57,12 +66,12 @@ def preference(pos, neg, ref_pos=None, ref_neg=None, beta=0.3):
 
 def set_preference(logits, positives, ref_logits=None, beta=0.3):
     """Gold candidate set over the hardest wrong candidate set, per rule."""
-    valid = (positives.sum(-1) > 0) & ((group_mask(logits) & (positives <= 0)).any(-1))
+    valid = ((positives > 0) & group_mask(logits)).any(-1) & ((group_mask(logits) & (positives <= 0)).any(-1))
     if not valid.any():
-        return logits.sum() * 0.0
+        return finite(logits).sum() * 0.0
     lg, ps = logits[valid], positives[valid]
-    pos_idx = ps.argmax(-1)
-    neg_scores = lg.masked_fill((ps > 0) | ~group_mask(lg), float("-inf"))
+    pos_idx = (ps > 0).logical_and(group_mask(lg)).float().argmax(-1)
+    neg_scores = lg.masked_fill((ps > 0) | ~group_mask(lg), float("-inf"))      # used for argmax only
     neg_idx = neg_scores.argmax(-1)
     rows = torch.arange(lg.shape[0], device=lg.device)
     ref = None if ref_logits is None else ref_logits[valid]
@@ -82,7 +91,7 @@ def decision_loss(decision_logits, d1, d2, n1):
 def evidence_loss(evidence_logits, targets, mask, positives, group_cands):
     """BCE on the records of each rule's gold candidate set (the set the answer rests on)."""
     rows = group_cands[(positives > 0) & (group_cands >= 0)]
-    if rows.numel() == 0:
+    if rows.numel() == 0 or not mask[rows].any():           # no gold set, or only padding: nothing to learn
         return evidence_logits.sum() * 0.0
     m = mask[rows]
     return F.binary_cross_entropy_with_logits(evidence_logits[rows][m], targets[rows][m])
@@ -92,7 +101,7 @@ def info_nce(query, docs, positive, allowed, temperature=0.05):
     """query [Q, d], docs [D, d] (normalised inside), positive [Q] doc index, allowed [Q, D] (False:
     excluded, e.g. another acceptable version). Cross entropy over the allowed documents."""
     q, d = F.normalize(query, dim=-1), F.normalize(docs, dim=-1)
-    scores = (q @ d.T / temperature).masked_fill(~allowed, float("-inf"))
+    scores = (q @ d.T / temperature).masked_fill(~allowed, NEG)
     return F.cross_entropy(scores, positive), scores
 
 

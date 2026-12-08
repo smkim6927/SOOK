@@ -23,6 +23,8 @@ from sook.ctd.data import COL, D1_LABELS, D2_LABELS, INSUFFICIENT, NUMERIC
 from sook.ctd.interactions import build_interaction, masked_mean
 from sook.ctd.temporal import TemporalEncoder
 
+NEG = -1e9  # a finite stand-in for -inf where a softmax or cross entropy must stay finite
+
 
 @dataclass
 class Batch:
@@ -171,8 +173,11 @@ class CTDModel(nn.Module):
         if latent is None:
             latent = torch.zeros(m, width, self.config.latent, device=batch.mask.device)
         summary = masked_mean(latent, batch.mask)                                   # [M, d]
-        probs = torch.softmax(logits, -1).nan_to_num(0.0)                           # [G, C]
-        rule_summary = (probs.unsqueeze(-1) * summary[safe] * (batch.group_cands >= 0).unsqueeze(-1)).sum(1)
+        valid = batch.group_cands >= 0
+        # masked softmax: padding gets probability 0 and a row without candidates gives 0, never NaN
+        # (softmax over -inf, then nan_to_num, has a NaN gradient)
+        probs = torch.softmax(logits.masked_fill(~valid, NEG), -1) * valid                # [G, C]
+        rule_summary = (probs.unsqueeze(-1) * summary[safe] * valid.unsqueeze(-1)).sum(1)
         e = len(batch.cases)
         pooled = torch.zeros(e, rule_summary.shape[-1], device=rule_summary.device).index_add(0, batch.group_case, rule_summary)
         count = torch.zeros(e, device=rule_summary.device).index_add(0, batch.group_case, torch.ones(g, device=rule_summary.device))

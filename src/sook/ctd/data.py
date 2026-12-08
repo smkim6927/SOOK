@@ -292,12 +292,13 @@ class Example:
     split: str
     observed: Observed
     target: dict
+    valid: bool = True           # False: no usable observable record (an unusable transcription)
 
 
 def load_examples(cases, *, visibility="as_known", lang="en", transcriptions=None):
     """Examples for the structured track, or for the nl_extracted track when `transcriptions` maps
-    case id -> transcribed structure (a case without a usable transcription is kept with an empty
-    candidate set per rule and so scores as wrong)."""
+    case id -> transcribed structure. A case without a usable transcription is kept, marked invalid,
+    with no candidates: it predicts nothing, so it scores as wrong and stays in every denominator."""
     out = []
     for case in cases:
         texts = item_texts(case["nl"][lang])
@@ -308,7 +309,9 @@ def load_examples(cases, *, visibility="as_known", lang="en", transcriptions=Non
             observed = None
             if transcriptions is None:
                 raise exc
+        valid = observed is not None
         if observed is None:
-            observed = Observed(rules=[], level={}, refs={}, groups={}, texts=texts, gate={}, decisions=[])
-        out.append(Example(case["case_id"], case["family_id"], case["split"], observed, targets(case, observed)))
+            observed = Observed(rules=[], level={}, refs={}, groups={}, texts={}, gate={}, decisions=[])
+        out.append(Example(case["case_id"], case["family_id"], case["split"], observed, targets(case, observed),
+                           valid))
     return out
