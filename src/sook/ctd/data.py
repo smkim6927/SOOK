@@ -260,14 +260,13 @@ def targets(case, observed):
 
 
 def read_transcriptions(run, split, condition="extract"):
-    """{case id: transcribed structure} from an evaluation/jtd_llm.py run (extract mode)."""
+    """{case id: transcribed structure, or None where the LLM's reply was unusable} for every case
+    an evaluation/jtd_llm.py run (extract mode) attempted."""
     out = {}
     path = Path(run) / condition / split / "predictions.jsonl"
     for line in path.read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
-        found = (row.get("diagnostics") or {}).get("transcription")
-        if found is not None:
-            out[row["case_id"]] = found
+        out[row["case_id"]] = (row.get("diagnostics") or {}).get("transcription")
     return out
 
 

@@ -16,10 +16,19 @@ cd "$(dirname "$0")/../.."
 py=${PYTHON:-./.venv-bench/bin/python}
 export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export WANDB_PROJECT=${WANDB_PROJECT:-SOOK} WANDB_CONSOLE=${WANDB_CONSOLE:-off}
+export CUBLAS_WORKSPACE_CONFIG=${CUBLAS_WORKSPACE_CONFIG:-:4096:8}  # deterministic cuBLAS
 out=${RUN_DIR:-experiments/runs}/ctd-gpu-smoke
 llm=${RUN_DIR:-experiments/runs}/jtd-llm-smoke
 model=${MODEL:-Qwen/Qwen3-8B}
 "$py" -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 'no GPU visible to torch')"
+# .venv-bench (experiments/benchmarks/setup_env.sh) already has these; do not reinstall torch or
+# transformers there (vLLM pins them)
+"$py" -c "import numpy, transformers, tqdm, vllm" || { echo "missing packages in $py: run experiments/benchmarks/setup_env.sh"; exit 1; }
+if [ "${WANDB_MODE:-online}" = online ]; then
+    # fail now rather than hang at the first run: wandb installed and logged in (or WANDB_API_KEY set)
+    "$py" -c "import wandb; wandb.login(verify=True)" </dev/null >/dev/null 2>&1 \
+        || { echo "W&B is not ready: $(dirname "$py")/wandb login  (or WANDB_MODE=disabled sh $0)"; exit 1; }
+fi
 
 echo "== gate 0: SOOK-JTD v2"
 [ -s data/processed/jtd-v2/manifest.json ] || "$py" scripts/build_jtd.py --release 2
@@ -40,7 +49,9 @@ echo "== gate 2: LLM direct answers and extract-then-execute (40 cases of test_i
 "$py" -m evaluation.jtd_llm --data data/processed/jtd-v2 --splits test_iid test_ood_arity --modes direct extract \
     --limit 40 --model "$model" --output "$llm"
 best=$(ls -d "$out"/ctd-structured-full-higher_order-* | head -1)
-"$py" -m sook.ctd.evaluate run "$best" --track nl_extracted --transcriptions "$llm" --splits test_iid test_ood_arity
+for track in structured nl_extracted; do  # the same transcribed cases on both tracks
+    "$py" -m sook.ctd.evaluate run "$best" --track "$track" --transcriptions "$llm" --splits test_iid test_ood_arity
+done
 
 "$py" -m sook.ctd.report "$out" > "experiments/ctd/smoke-gpu-$(hostname -s).md"
 for cond in direct extract extract_oracle_anchor; do

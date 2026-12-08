@@ -5,7 +5,9 @@
 
 `run` evaluates a trained run (best checkpoint, its fitted calibrators) on either track and writes
 RUN/eval-<track>/<split>/; a reasoner trained on the structured track is thereby also scored on the
-structure an LLM transcribed from the text (nl_extracted), which is reported as that track.
+structure an LLM transcribed from the text (nl_extracted), which is reported as that track. With
+--transcriptions, either track is scored on exactly the cases the LLM run attempted (a case whose
+reply could not be used counts as wrong on nl_extracted), so the two tracks compare one to one.
 
 Reported per split (metrics.json), never mixing tracks or calling a hybrid method neural:
   neural        version accuracy, joint version accuracy (JVA), D1 / D2 label accuracy of the
@@ -283,7 +285,10 @@ def evaluate_run(run, track="structured", transcriptions="", splits=None):
         lines = (Path(config.data) / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
         cases = [json.loads(line) for line in lines]
         cases = cases[:config.limit] if config.limit else cases
-        found = read_transcriptions(transcriptions, split) if track == "nl_extracted" else None
+        attempted = read_transcriptions(transcriptions, split) if transcriptions else None
+        if attempted is not None:  # both tracks on the cases the LLM was run on, so they compare
+            cases = [c for c in cases if c["case_id"] in attempted]
+        found = attempted if track == "nl_extracted" else None
         examples = load_examples(cases, visibility=config.visibility, lang=config.lang, transcriptions=found)
         rows, metrics, preds = evaluate(model, cases, examples, cache, calibrators, batch_size=config.batch_size,
                                         device=device, bins=config.calibration_bins, sources=found)
