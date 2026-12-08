@@ -155,6 +155,26 @@ order sweep(k마다 100사례, fires 50 / near miss 50):
 
 각 휴리스틱은 무시한 요소가 등장하는 수준에서만 무너진다: 최신 버전은 L1부터, 단일 기준일은 L3(다중 사건)부터, 독립 규정은 L4–L6(조항·의존), as-of-now는 L2(관측 기준일)만, 정정 무시는 L6만, 첫 사건만 보는 판독기는 k ≥ 3의 near miss에서만. 통제 후 order sweep에서 `independent`는 k와 무관하게 50%(fires에서 0, near miss에서 100)로 평평하다. 이전 버전의 k 2→5에서 85→100% 상승은 통제로 사라졌다. `first_event`는 k=2(사건 하나)에서 100%, k ≥ 3의 near miss에서는 늦은 사건이 첫 자리에 올 확률 근처(기대 50/33/25%, 관측 36/40/30%)로 떨어진다. 셀당 50사례라 k=3–5 사이 차이는 잡음 범위다. depth sweep에서 `independent`는 depth 0→3에 52→24%로 떨어진다. confidence는 gold 없이 사례 구조만으로 정한 값이라(무시한 요소 수 n에 대해 1/(1+n)) 보정 지표의 동작 확인용이다.
 
+## LLM 실행 (`evaluation/jtd_llm.py`)
+
+```sh
+python -m evaluation.jtd_llm --data data/processed/jtd --splits test_iid test_heldout sweep-order \
+    --modes direct cot extract --lang en --model Qwen/Qwen3-8B --output runs/jtd/qwen3-8b
+```
+
+| 조건 | 내용 |
+|---|---|
+| `direct` (T0) | 사례 문장 + `render.INSTRUCTIONS`. 답의 JSON이 예측 |
+| `cot` (T1) | 같은 지시 + 단계별 추론 후 마지막에 JSON |
+| `extract` (T3) | 모델은 판단 없이 사례를 구조(`EXTRACT` 스키마)로 옮겨 적기만 하고, 해석기가 실행한다(extract-then-execute) |
+| `extract_oracle_anchor` | 같은 전사에서 규정별 기준 사건, 그 사건 기록, 그 사건의 날짜 정정만 gold로 바꿔 실행. 기준점 판독 오류와 나머지 판독 오류를 가른다 |
+
+- 생성은 사례·모드당 한 번이다. `extract`의 한 번 생성이 두 조건에 쓰인다. 같은 모델·revision·언어·프롬프트·문맥 길이면 `replies.jsonl`을 재사용한다.
+- JSON이 없는 답, 스키마에 맞지 않는 전사, 해석기가 실행하지 못하는 전사(예: 기준일에 시행 중인 버전이 없음)는 빈 예측(전부 오답)이고 원인별로 센다.
+- `metrics.json`: `joint_metrics.summarize`, 수준별·k별·k×복합 상태별 joint EM, extract 조건은 항목별 전사 정확도(사건 날짜·기록일, 규정 종류·기준 사건·lenity·사실 연결, 버전 공포일·시행일·값·조항, 정정, 질문)와 사례 단위 완전 전사율, 없는 항목을 지어낸 수.
+- 출처: `config.json`에 `repo_commit`, `model_commit`, 데이터 `manifest.json` SHA-256, 프롬프트 hash, 채점기 `jtd-joint-v1`. W&B는 조건·split마다 run 하나이고 id는 이 설정에서 만든다.
+- 확인 범위: 대역 생성기(완전 전사·완전 답·쓰레기 답·기준점 오독)로 `tests/test_jtd_llm.py`가 끝까지 확인한다. 실제 모델로는 아직 돌리지 않았다(A100).
+
 ## 알려진 한계와 검토할 설계 선택
 
 - **복합 경과조치와 k**: k를 "모든 사건이 앞서면" 형태의 복합 조항으로 올리고, k가 연구 변수인 곳에서는 fires/near miss를 50:50으로 통제한다(위 절). 그 밖의 split(train·dev·test_iid의 k ≤ 2)에서는 통제하지 않으므로 HDA(k)는 `factors["compound"]`로 층화해 읽는다. 통제 후에도 남는 차이: 최신 버전과 gold가 같은 비율이 k마다 0.35–0.42로 다르고(`latest_version` near miss 18→38%), near miss에서 늦은 사건의 유형 분포가 k마다 다르다. 유형으로 늦음을 맞히는 표면 단서가 될 수 있으므로 모델 결과는 사건 유형별로도 확인한다. 셀당 50사례는 k 간 작은 차이를 가르기에 부족하다(`--sweep 200` 권장).
