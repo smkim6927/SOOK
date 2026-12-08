@@ -13,10 +13,16 @@ Two tracks, never to be conflated:
                  reasoning either, since the transcription is an explicit intermediate structure
 
 What is observable at the question's cutoff (visibility "as_known", the default): a record logged
-after the cutoff is not a feature. A rule version issued after the cutoff is not a candidate; an
-event logged after it stays only as "date unknown" where a rule or clause refers to it; a
-correction logged after it is dropped. With visibility "all" every record is a feature and
-carries its logging day relative to the cutoff, so the model has to learn the cutoff itself.
+after the cutoff is not a feature. A rule version issued after the cutoff is not a candidate, and
+neither it nor its clauses count anywhere: dependency references (exemption clauses naming another
+rule) and the dependency levels they give are built from visible versions only. An event logged
+after the cutoff stays only as "date unknown" where a visible rule or clause refers to it; a
+correction logged after it is dropped. The model gets the text line of a record only if the record
+is one of its items (or an asked rule), so a hidden record's existence, id or line is never shown
+unless a visible record names it. With visibility "all" every record is a feature and carries its
+logging day relative to the cutoff, so the model has to learn the cutoff itself.
+FEATURES names this featurisation; it is part of run identities (train.py), so a change of the
+features never resumes or reuses a run made with the old ones.
 
 Candidates (no gold): for each rule the question asks about, its visible versions plus
 "insufficient". Each candidate is scored with an evidence set: every record of the rule (its
@@ -34,6 +40,7 @@ import math
 from pathlib import Path
 import re
 
+FEATURES = "ctd-features-v2"   # v2: visible-only dependency references, item-only texts
 INSUFFICIENT = "insufficient"
 ROLES = ("pad", "anchor", "candidate", "version_above", "version_below", "version", "clause_transitional",
          "clause_exemption", "clause_lenity", "clause_event", "lenity_event", "correction", "insufficient")
@@ -141,8 +148,13 @@ def observe(data, texts, visibility="as_known"):
     dates, versions, fixes, cut, logged = _visible(data, visibility)
     facts = data["facts"]
     rules = {r["id"]: r for r in data["rules"]}
-    refs = {rid: sorted({v["clause"]["rule"] for v in r["versions"] if v["clause"] and v["clause"]["type"] == "exemption"})
+    # only a version known at the cutoff can make one rule depend on another
+    refs = {rid: sorted({v["clause"]["rule"] for v in r["versions"]
+                         if v["id"] in versions and v["clause"] and v["clause"]["type"] == "exemption"})
             for rid, r in rules.items()}
+    unknown = sorted({x for xs in refs.values() for x in xs} - set(rules))
+    if unknown:
+        raise ValueError(f"exemption clauses name unknown rules {unknown}")
     level = {}
     while len(level) < len(rules):
         ready = [rid for rid in rules if rid not in level and all(x in level for x in refs[rid])]
@@ -237,9 +249,12 @@ def observe(data, texts, visibility="as_known"):
             gate_pass = float(r["kind"] == "gate" and value_c is not None and facts.get(r["fact"], 0) >= value_c)
             group.append(Candidate(rid, vid, items, gate_pass))
         groups[rid] = group
-    # a record logged after the cutoff has no text either (its line would show what is not yet known)
+    # the lines the model reads: its items' and the asked rules'; a record logged after the cutoff that
+    # a visible record names keeps only a placeholder (its line would show what is not yet known)
     hidden = {k for k, day in logged.items() if visibility == "as_known" and cut is not None and day > cut}
-    shown = {k: (f"{k}: unknown at the cutoff" if k in hidden else v) for k, v in texts.items()}
+    read = {it.key for group in groups.values() for c in group for it in c.items} | set(asked)
+    shown = {k: (f"{k}: unknown at the cutoff" if k in hidden else texts[k]) for k in sorted(read)
+             if k in hidden or k in texts}
     return Observed(rules=asked, level={rid: level[rid] for rid in asked}, refs={rid: refs[rid] for rid in asked},
                     groups=groups, texts=shown, gate={rid: rules[rid]["kind"] == "gate" for rid in asked},
                     decisions=list(data["question"]["decisions"]),

@@ -65,8 +65,11 @@ class DataTests(unittest.TestCase):
             fake_texts = {k: (v.replace(next(x["date"] for x in late if x["id"] == k), "1999-01-01") if k in
                               {x["id"] for x in late} else v) for k, v in texts.items()}
             self.assertEqual(features(observe(moved, fake_texts)), before)
-            self.assertNotEqual(features(observe(moved, fake_texts, "all")), features(observe(data, texts, "all")))
-        self.assertGreater(found, 0)
+            everything = observe(data, texts, "all")
+            read = {it.key for g in everything.groups.values() for c in g for it in c.items}
+            if read & {x["id"] for x in late}:  # a rule reads the event: with every record known, the move shows
+                self.assertNotEqual(features(observe(moved, fake_texts, "all")), features(everything))
+        self.assertGreater(found, 0)   # tests/test_ctd_leakage.py covers late events that a rule reads
 
     def test_interval_boundaries(self):
         case = next(c for c in self.cases if c["input"]["rules"][0]["versions"][1:])
