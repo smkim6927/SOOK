@@ -50,7 +50,8 @@ echo "== gate 1: interaction modules and representations ($budget)"
 for kind in unary bilinear mlp attention higher_order; do
     "$py" -m sook.ctd.train --config "$cfg" --output "$out" --set $budget interaction="\"$kind\""
 done
-for rep in frozen contrastive contrastive_role tpour; do
+"$py" -m sook.ctd.train --config "$cfg" --output "$out" --set $budget representation='"frozen"'
+for rep in contrastive contrastive_role tpour; do
     "$py" -m sook.ctd.train --config "$cfg" --output "$out" --set $budget representation="\"$rep\"" pretrain_epochs=1
 done
 

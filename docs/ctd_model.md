@@ -18,7 +18,8 @@ SOOK을 시간 기억 평가 틀에서 도메인 독립 신경 추론 모델로 
 - 트랙 두 개를 섞지 않는다.
   - `structured`: 관측 가능한 구조 메타데이터.
   - `nl_extracted`: LLM이 사례 문장에서 옮겨 적은 구조(`evaluation/jtd_llm.py` extract). 중간 구조가 명시적이므로 이것도 종단 자연어 추론이 아니다.
-- 기본 `as_known`: 기준일 뒤에 기록된 기록은 특징도 문장도 아니다(그 줄의 문장은 "unknown at the cutoff"로 바뀐다). `all`이면 모든 기록이 특징이고 기록일−기준일이 붙는다(모델이 기준일을 배워야 함).
+- 기본 `as_known`: 기준일 뒤에 기록된 기록은 특징도 문장도 아니다. 기준일 뒤에 나온 버전과 그 조항은 어디에도 세지 않는다. 그래서 예외 조항이 만드는 규칙 간 참조와 의존 수준도 보이는 버전만으로 계산한다(12/8 수정 전에는 숨은 버전의 예외 조항까지 세서 점수 순서가 바뀌거나 순환 오류가 났다). 모델은 자기 item과 질문 규칙의 문장만 받는다. 숨은 기록은 보이는 기록이 가리킬 때만 "unknown at the cutoff" 자리표시로 나타나고, 그 밖에는 id·개수·문장 어느 것도 드러나지 않는다. `all`이면 모든 기록이 특징이고 기록일−기준일이 붙는다(모델이 기준일을 배워야 함). 이 특징화의 이름은 `data.FEATURES`(현재 `ctd-features-v2`)이고 run 식별에 들어간다.
+- 누출 감사 `python -m sook.ctd.audit`: 기준일 뒤의 것만 바꾸는 편집 5종(숨은 사건 날짜, 숨은 버전 추가·삭제, 숨은 버전의 예외 조항, 그 참조 대상, 늦은 정정)과 gold·메타데이터 바꾸기에 대해, `observe` 결과 전체와 무작위 추론기의 logit·예측이 그대로인지 센다. LLM 추출 프롬프트는 과제 정의대로 사례 전체를 보고(기준일은 질문의 일부), 특징화가 옮겨 적은 기록일로 같은 `as_known` 경계를 적용한다.
 - 후보: 질문 규칙마다 보이는 버전 + insufficient. 후보마다 근거 집합(그 규칙의 기준 사건, 버전, 조항, 조항 사건, lenity, 정정)을 후보 기준 특징으로 만든다. exemption 조항은 참조 규칙의 통과 확률을 모델 자신의 하위 수준 예측에서 받는다(gold 아님).
 
 ## 3. 모델
@@ -50,15 +51,32 @@ python -m sook.ctd.evaluate compare RUN_A RUN_B
 python -m sook.ctd.probe RUN --split test_iid
 ```
 
-run 폴더 이름: `ctd-<track>-<표현>-<상호작용>[-sp][-pre<n>][-mp]-s<seed>-<설정 해시>`. W&B run id도 같다. 같은 설정의 `last.pt`가 있으면 이어서 학습한다(다른 설정의 체크포인트는 거부).
+run 폴더 이름: `ctd-<track>-<표현>-<상호작용>[-sp][-pre<n>][-mp]-s<seed>-<식별 해시>`. W&B run id도 같다. 식별 해시는 설정 전 필드(encoder revision 포함, `base.json`에 고정), 데이터 release(manifest 해시, 없으면 split 파일 해시), 특징화(`FEATURES`), 지표 버전을 덮는다. `python -m sook.ctd.train --config ... --set ... --print-run-id`가 학습 없이 이름을 알려 주므로 스크립트는 폴더를 glob으로 고르지 않는다.
 
-## 5. 결과 상태
+재개: 같은 식별·같은 encoder revision의 `last.pt`만 이어 받는다(다른 commit이면 알리고 이어 감). 모델·optimizer·scheduler·단계·epoch·위치·best·난수 상태와 함께 선호 목적의 고정 참조(TPOUR의 초기 투영, 집합 선호의 추론 단계 시작 시점 모델)를 저장·복원한다. epoch 끝 체크포인트는 dev 평가 뒤에 쓴다. 중단 후 재개한 run은 중단 없는 run과 가중치·best·지표가 같다(`tests/test_ctd_resume.py`). bf16 autocast에는 gradient scaler가 없어 따로 저장할 상태가 없다. CUDA에서 `deterministic`이면 결정적인 math attention 커널을 쓴다.
 
-- 구현·테스트 완료: 위 모듈 전부, 전체 테스트 통과(아래 커밋 기준).
-- 실행 완료: CPU smoke(해시 인코더, v2 전체 train 2,400, 12 epoch, latent 64, seed 911 하나). `experiments/ctd/smoke-cpu.md`. 파이프라인 확인용이며 논문 결과가 아니다. 관찰(검증 전 신호):
-  - full 표현에서 joint EM(test_iid / ood_arity): attention 0.917 / 0.697, MLP 0.907 / 0.583, bilinear 0.873 / 0.467, 고차 0.830 / 0.453, unary 0.768 / 0.367. 이 설정에서 제안 고차 모델은 파라미터를 맞춘 MLP와 attention보다 낮다.
-  - 시간 특징 없는 표현(frozen, contrastive, contrastive_role, tpour)은 0.25–0.29로 무너진다. 해시 인코더는 날짜 문자열을 비교할 수 없으므로 Qwen3 임베딩에서 다시 봐야 한다.
-  - 집합 선호(0.5)는 이 설정에서 약간 낮췄다(0.803 vs 0.830).
-  - OOD ops·depth·arity에서 모든 모델이 크게 떨어진다. JVA와 독립 참조의 차이는 ±0.05 안이다(오류가 층 안에서 거의 독립).
-- 미실행: Qwen3-Embedding 기반 학습, LLM extract-then-execute, NL 트랙 평가, 탐침의 실제 모델 분석(전부 GPU).
-- 가설로 남은 것: 고차 상호작용이 파라미터를 맞춘 MLP·attention보다 낫다는 주장. 진단에서 차이가 없으면 음성 결과로 보고하고 벤치마크를 바꾸지 않는다.
+수치: -inf 패딩은 softmax·cross entropy·합에서 유한한 -1e9로 다룬다(전에는 배울 규칙이 없는 batch에서 `logits.sum() * 0`이 NaN이었다). 쓸 수 없는 전사처럼 관측 기록이 없는 사례는 invalid로 표시되어 아무것도 예측하지 않고 모든 분모에 남는다(`metrics.json`의 `inputs.invalid`).
+
+## 5. 결과 상태 (12/8 밤)
+
+- 구현·테스트: 위 모듈 전부와 G0 정확성 수정(미래 정보, 재개, 수치, 식별). 전체 테스트 통과.
+- CPU smoke(해시 인코더, latent 64, 2,400건 × 12 epoch, seed 911): `experiments/ctd/smoke-cpu.md`. 수정 뒤 다시 돌린 수치가 수정 전과 같다. 파이프라인 확인용이며 논문 결과가 아니다.
+- A100 smoke(12/8, Qwen3-Embedding-0.6B): `experiments/ctd/smoke-gpu-a100-1208.md`, 분석은 `experiments/ctd/smoke-gpu-1208.md`.
+  - 26 step 예산이라 학습이 덜 된 수치였다. 해시 인코더로 같은 예산을 돌리면 같은 수치가 나온다.
+  - 해시 인코더, latent 256, 1,800 step의 joint EM(test_iid / ood_arity)과 매개변수 수:
+
+    | 모듈 | test_iid | ood_arity | 매개변수 |
+    |---|---|---|---|
+    | attention | 0.952 | 0.763 | 1.05M |
+    | bilinear | 0.923 | 0.683 | 16.6k |
+    | MLP | 0.928 | 0.603 | 8.8k |
+    | 고차 | 0.920 | 0.543 | 8.6k |
+    | unary | 0.920 | 0.597 | 257 |
+
+  - 시간 특징 없는 표현(frozen, contrastive, contrastive_role, tpour)은 Qwen3 임베딩에서도 0.22–0.27이다.
+  - LLM(Qwen3-8B) extract-then-execute는 joint 0.40 / 0.20이다. 조항·lenity 전사가 병목이고 실행기는 정상이다(정답 구조 왕복 6,500건에서 joint 1.0).
+- 판단:
+  - 손으로 만든 후보 기준 특징이 있으면 독립 점수만으로도 IID 0.92가 나온다. 이 트랙에서 고차 상호작용의 이점은 보이지 않는다.
+  - 크기를 맞춘 비교(G3)에서도 차이가 없으면 음성 결과로 보고하고 벤치마크를 바꾸지 않는다.
+  - 다음 중심은 자연어에서 시간 관계를 배우는 표현(G2, strict text-only 트랙)이다. 계획은 `tasks/plan.md` 맨 위에 있다.
+- 미실행: 전체 예산 A100 smoke, Track A(텍스트 전용), SOOK-TRD와 공개 데이터 어댑터, 예산 통제 구조 비교, 보정 목표 분리, 실제 모델 탐침.

@@ -1,7 +1,55 @@
+# 구현 계획: Temporal Latent Reasoning — 관문 G0–G5 (2026-12-08 밤 갱신)
+
+> 이 절이 현재 계획이다. 근거: 12/8 A100 smoke와 그 분석([experiments/ctd/smoke-gpu-1208.md](../experiments/ctd/smoke-gpu-1208.md)), 통합 개발 지시문(리뷰 P0–P3). 아래 "CTD — 12/8 주제 수정"과 그 이전 절은 기록이다.
+
+## 상태
+- **G0 정확성 — 완료(이번 merge).** 미래 정보(가시 버전만으로 의존 계산, item 문장만 노출), 재개 시 고정 참조 보존, 유한 손실·gradient와 invalid 입력 집계, run 식별(설정·데이터·특징화·지표)과 encoder revision 고정. 감사 `sook.ctd.audit`, 테스트 `test_ctd_{leakage,resume,stability,identity}.py`. v2 결과는 수정 전후 비트 단위로 같다.
+- **A100 smoke 해석:** 26 step 예산을 잰 수치였다(해시 인코더로 재현). 1,800 step에서 full 표현은 unary도 IID 0.92, attention(1.05M 매개변수) 0.95, 고차 0.92이며 OOD ops·arity에서 고차가 가장 낮다. 시간 특징 없는 표현은 0.22–0.27. LLM 추출은 조항·lenity 전사가 병목이고 실행기는 정상이다.
+- **판단(리뷰 산출물 16):** 손으로 만든 후보 기준 특징이 있는 structured 트랙에서는 고차 상호작용의 이점이 없다. 기여의 중심을 자연어에서 시간 관계를 배우는 표현(G2)과 조합 일반화로 옮기고, 고차 상호작용은 예산을 맞춘 G3 비교에서 다시 본다. 이기지 못하면 음성 결과로 보고한다.
+
+## 다음 관문 (merge 뒤 새 브랜치)
+
+### A100 재실행 (12/9) — `sh experiments/ctd/smoke_gpu.sh`
+- [ ] 전체 train × 12 epoch로 상호작용 5종·표현 4종, 누출 감사, LLM 응답 재채점(oracle-clause, 오류 분해)
+- [ ] 결과로 G2·G3의 기준선 수치를 정한다
+
+### G1 데이터 (12/9–12/12, 브랜치 `feature/sook-trd`)
+- [ ] 공개 데이터 감사 `docs/temporal_dataset_audit.md`: TGQA, TG-LLM, MAVEN-ERE, MATRES, ProofWriter, TempReason(학습 후보), CoTempQA·TimeBench·TRAM·TEMPO(평가 전용). 공식 위치·라이선스·revision·스키마·split·중복·SOOK head와의 호환. 없는 라벨을 만들지 않는다(MATRES 순서 ≠ valid/known time).
+- [ ] 호환되는 것만 어댑터(`benchmarks/adapters/`), 과제 마스크
+- [ ] SOOK-TRD 스키마(`sook-trd-v1`, input / supervision / evaluation_metadata 분리, 문자 offset, 정밀도, 구간, 증거 집합, 대체 증명)와 생성기·검증기. JTD 생성기·해석기·검사기 재사용. T1–T7. T7에는 v2에 없던 "규칙이 읽는 늦은 사건·숨은 조항·늦은 정정"을 넣는다.
+- [ ] smoke 데이터 → 스키마·참조·라벨·split 무결성·문장-기호 대응 검증
+
+### G2 표현 (12/12–12/17)
+- [ ] 설정 분리: input_track / representation / encoder_mode / pretrain_objective / preference_objective
+- [ ] Track A strict text-only(gold 역할·날짜 차이·연산자·의존 없음, 후보도 gold 참조 없이), Track B raw metadata, Track C NL 추출, Track D structured(현재 모델) 유지
+- [ ] A0 frozen → A1 projection → A2 contrastive → A3 multitask(grounding·역할·관계) → A4 LoRA → A5 + TPOUR. 추론기는 고정
+
+### G3 추론 (12/17–12/22)
+- [ ] 상호작용 예산 통제(같은 매개변수·계산 예산, 불가능하면 둘 다 보고), B0–B6(역할 인식·질의 조건 고차 포함)
+- [ ] 국소 vs 전역 조합 선택: 국소 선택이 실패하는 사례가 있는지 먼저 확인한 뒤에만 구현
+- [ ] extract-then-execute와 같은 후보 풀에서 비교
+
+### G4 보정 (12/22–12/26)
+- [ ] 목표 분리: 버전 할당 / 신경 답 / hybrid / 근거. C0 raw, C1 temperature, C2 logistic, C3 latent head. IID·OOD 전부, 임계값은 calibration·dev에서만
+
+### G5 잠재 분석 (12/26–12/29)
+- [ ] 통제 과제를 둔 탐침, 입력 수준 반사실과 잠재 개입 분리, 무작위 대조, 실제 배열 저장
+
+### 동결·집필 (12/27–1/4)
+
+## 위험
+| 위험 | 영향 | 대응 |
+|---|---|---|
+| 텍스트 전용 표현이 손 특징에 크게 못 미침 | 높음 | 그 격차 자체를 결과로 보고하고, Track B·C로 어디서 잃는지 나눈다 |
+| 공개 데이터 라이선스·스키마가 맞지 않음 | 중간 | 막히면 보고하고 대체하지 않는다. SOOK-TRD가 주 학습원 |
+| attention 우위가 크기 때문일 수 있음 | 중간 | G3 예산 통제 비교 |
+
+---
+
 # 구현 계획: Compositional Temporal Dependency (CTD) — 2026-12-08 주제 수정
 
-> 이 절이 현재 계획이다. 아래 "필드를 숨긴 시간 기억 평가…"(12/5–12/7)는 이전 방향이며 기록으로 남긴다. 그 Phase 2–3의 미완료 작업은 CTD 관문 결과에 따라 다시 고른다.
-> 브랜치 `ctd-eval`에서 진행하고, 결과를 본 뒤 main에 머지한다. 평가 틀은 [docs/ctd_framework.md](../docs/ctd_framework.md)에 있다.
+> 12/8 밤 위 "관문 G0–G5" 절로 대체된 기록이다(A100 smoke는 12/8 실행, 분석은 experiments/ctd/smoke-gpu-1208.md). 아래 "필드를 숨긴 시간 기억 평가…"(12/5–12/7)는 그 이전 방향이다.
+> `ctd-eval`과 `feature/temporal-latent-reasoning`은 12/8 G0 검증 뒤 main에 머지했다. 평가 틀은 [docs/ctd_framework.md](../docs/ctd_framework.md)에 있다.
 
 ## 개요
 여러 사건 시점과 여러 규정 버전이 함께 작용할 때, 적용할 버전 조합과 판단을 정하는 문제를 다룬다. LLM judge와 사람 평가는 쓸 수 없어서 모든 지표가 결정론적이다.
