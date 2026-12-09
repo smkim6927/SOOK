@@ -19,7 +19,7 @@ import torch
 
 from benchmarks.joint_dependency import logic
 from benchmarks.joint_dependency.generator import generate_split
-from sook.ctd import calibration as calib, losses, report
+from sook.ctd import calibration as calib, losses, probe_time, report
 from sook.ctd.data import COL, INSUFFICIENT, ROLES, item_texts, load_examples, observe
 from sook.ctd.encoder import EmbeddingCache, HashEncoder
 from sook.ctd.config import Config
@@ -276,6 +276,24 @@ class RunTests(unittest.TestCase):
                 self.assertIn(method, m["calibration"])
             with self.assertRaises(ValueError):                   # a calibration split may not be trained on
                 train(self.config(tmp, calibration_split="train"), Path(tmp) / "bad")
+
+
+class ProbeTimeTests(unittest.TestCase):
+    def test_date_probes_controls_and_extrapolation_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for split, n in (("train", 60), ("test_iid", 20), ("test_ood_time", 20)):
+                cases = list(logic.generate_split(split, n, seed=4, twins=False))
+                (Path(tmp) / f"{split}.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases))
+            config = Config(data=tmp, encoder="hash", encoder_dim=64, cache=str(Path(tmp) / "cache"))
+            r = probe_time.run(config, "train", ["test_iid", "test_ood_time"], 0, Path(tmp) / "out",
+                               encode=HashEncoder(64))
+            self.assertTrue((Path(tmp) / "out" / "probe-time.md").exists())
+        p = r["probes"]
+        self.assertGreater(p["parsed"]["date"]["test_ood_time"]["r2"], 0.99)        # the ceiling extrapolates
+        self.assertGreater(p["parsed"]["order"]["test_iid"]["accuracy"], 0.95)
+        self.assertLess(p["shuffled"]["date"]["test_iid"]["r2"], 0.2)                # chance
+        self.assertGreater(p["hash"]["date"]["test_iid"]["r2"], p["shuffled"]["date"]["test_iid"]["r2"])
+        self.assertGreater(r["days"]["test_ood_time"][0], r["days"]["fit"][1])        # OOD days lie past the fit
 
 
 class ReportTests(unittest.TestCase):
