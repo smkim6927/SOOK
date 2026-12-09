@@ -93,9 +93,10 @@ def identity_digest(config):
 
 
 def run_id(config):
-    """ctd-<track>-<representation>-<interaction>[-sp][-pre<n>][-mp]-s<seed>-<identity hash>: readable
-    and unique (the hash covers every config field, the data release, the features and the metrics)."""
-    tags = "".join(t for t, on in (("-sp", config.set_preference > 0), (f"-pre{config.pretrain_epochs}",
+    """ctd-<track>-<representation>-<interaction>[-b<budget>][-sp][-pre<n>][-mp]-s<seed>-<identity hash>:
+    readable and unique (the hash covers every config field, the data release, the features and the metrics)."""
+    tags = "".join(t for t, on in ((f"-b{config.interaction_budget}", config.interaction_budget > 0),
+                                   ("-sp", config.set_preference > 0), (f"-pre{config.pretrain_epochs}",
                                    config.pretrain_epochs > 0), ("-mp", config.loss == "multi_positive")) if on)
     return f"ctd-{config.track}-{config.representation}-{config.interaction}{tags}-s{config.seed}-{identity_digest(config)}"
 

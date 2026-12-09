@@ -42,6 +42,7 @@ class Config:
     attention_layers: int = 2
     dropout: float = 0.1
     match_parameters: bool = True      # size mlp / attention to the higher-order model's parameter count
+    interaction_budget: int = 0        # > 0: size every interaction kind to about this many parameters
     # training
     seed: int = 911
     epochs: int = 20
@@ -77,10 +78,16 @@ class Config:
             raise ValueError("track nl_extracted needs `transcriptions` (a jtd_llm run with the extract mode)")
         if self.visibility not in ("as_known", "all"):
             raise ValueError("visibility must be as_known or all")
+        if self.interaction_budget < 0:
+            raise ValueError("interaction_budget must be >= 0")
         self.test_splits = tuple(self.test_splits)
 
     def to_dict(self):
-        return asdict(self)
+        """Every field; fields added later are left out at their default, so older run ids stay valid."""
+        out = asdict(self)
+        if not out["interaction_budget"]:
+            del out["interaction_budget"]
+        return out
 
     def digest(self):
         """Stable hash of every field: part of run ids and checkpoint folders."""

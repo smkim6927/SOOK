@@ -7,8 +7,10 @@ import unittest
 if importlib.util.find_spec("torch") is None:  # the CTD package needs torch (pip install -e ".[ctd]")
     raise unittest.SkipTest("torch is not installed")
 
+import contextlib
 import copy
 from dataclasses import replace
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -17,10 +19,11 @@ import torch
 
 from benchmarks.joint_dependency import logic
 from benchmarks.joint_dependency.generator import generate_split
-from sook.ctd import calibration as calib, losses
+from sook.ctd import calibration as calib, losses, report
 from sook.ctd.data import COL, INSUFFICIENT, ROLES, item_texts, load_examples, observe
 from sook.ctd.encoder import EmbeddingCache, HashEncoder
-from sook.ctd.interactions import build_interaction
+from sook.ctd.config import Config
+from sook.ctd.interactions import build_interaction, parameters
 from sook.ctd.model import CTDModel, collate
 from sook.ctd.reasoner import decode
 from sook.ctd.train import run_id, smoke_config, train
@@ -126,6 +129,24 @@ class InteractionTests(unittest.TestCase):
                 self.assertTrue(torch.allclose(m(pad, pmask), m(x.detach(), mask), atol=1e-4), kind)
                 self.assertTrue(torch.isfinite(m(1e4 * x.detach(), mask)).all(), kind)
             x.grad = None
+
+    def test_a_budget_sizes_every_kind_and_keeps_the_interface(self):
+        torch.manual_seed(0)
+        x = torch.randn(3, 7, 32)
+        mask = torch.tensor([[1] * 7, [1] * 4 + [0] * 3, [0] * 7], dtype=torch.bool)
+        for kind in KINDS:
+            m = build_interaction(kind, 32, max_order=4, heads=4, layers=1, dropout=0.0, budget=20000).eval()
+            self.assertLess(abs(parameters(m) - 20000) / 20000, 0.03, kind)
+            with torch.no_grad():
+                s = m(x, mask)
+                self.assertEqual(s.shape, (3,), kind)
+                self.assertTrue(torch.isfinite(s).all(), kind)
+                x2 = x.clone()
+                x2[0] = x2[0, torch.randperm(7)]
+                self.assertTrue(torch.allclose(m(x2, mask), s, atol=1e-5), kind)
+        self.assertEqual(Config().to_dict().get("interaction_budget", 0), 0)  # older run ids are unchanged
+        self.assertNotIn("-b", run_id(Config()).split("-s")[0])
+        self.assertIn("-higher_order-b20000-", run_id(Config(interaction_budget=20000)))
 
     def test_higher_order_terms_are_means_of_k_products(self):
         m = build_interaction("higher_order", 3, rank=1, max_order=3)
@@ -255,6 +276,26 @@ class RunTests(unittest.TestCase):
                 self.assertIn(method, m["calibration"])
             with self.assertRaises(ValueError):                   # a calibration split may not be trained on
                 train(self.config(tmp, calibration_split="train"), Path(tmp) / "bad")
+
+
+class ReportTests(unittest.TestCase):
+    def test_aggregate_gives_mean_and_sd_over_seeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for seed, joint in ((911, 0.5), (777, 0.7), (42, 0.6)):
+                for kind in ("unary", "higher_order"):
+                    run = Path(tmp) / f"{kind}-{seed}"
+                    (run / "eval" / "test_iid").mkdir(parents=True)
+                    Config(interaction=kind, seed=seed, interaction_budget=1000).save(run / "config.json")
+                    (run / "provenance.json").write_text(json.dumps({"parameters": {"interaction": 1000}}))
+                    (run / "eval" / "test_iid" / "metrics.json").write_text(json.dumps(
+                        {"hybrid": {"joint": {"rate": joint}}}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                report.main([tmp, "--aggregate"])
+        rows = [line for line in out.getvalue().splitlines() if line.startswith("| higher_order")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("42, 777, 911", rows[0])
+        self.assertIn("0.600 ± 0.100", rows[0])
 
 
 class TrackTests(unittest.TestCase):

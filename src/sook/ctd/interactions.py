@@ -16,6 +16,11 @@ so a set does not score higher merely for having more items.
                 e_k(a_1r, ..., a_nr) divided by C(n, k) (the mean of all k-wise products over the
                 set), mixed by a linear layer. This is the standard CP / symmetric-polynomial
                 factorisation of a multilinear set function; it is not claimed as a new architecture.
+
+With a parameter budget (`budget` > 0) every kind is sized to about that many parameters, so a
+comparison across kinds is not a comparison of sizes: unary becomes an independent per-item MLP
+(hidden width), bilinear and higher_order grow their rank, mlp its width, and attention runs at a
+projected width (a multiple of the heads) with feed-forward 2x that width.
 """
 import math
 
@@ -32,6 +37,16 @@ class Unary(nn.Module):
     def __init__(self, d, **_):
         super().__init__()
         self.score = nn.Linear(d, 1)
+
+    def forward(self, x, mask):
+        return masked_mean(self.score(x), mask).squeeze(-1)
+
+
+class ItemMLP(nn.Module):
+    """Independent item scores from a one-hidden-layer MLP, averaged: no interaction between items."""
+    def __init__(self, d, hidden=256, **_):
+        super().__init__()
+        self.score = nn.Sequential(nn.Linear(d, hidden), nn.GELU(), nn.Linear(hidden, 1))
 
     def forward(self, x, mask):
         return masked_mean(self.score(x), mask).squeeze(-1)
@@ -66,16 +81,19 @@ class DeepSets(nn.Module):
 
 
 class SetAttention(nn.Module):
-    def __init__(self, d, heads=4, layers=2, hidden=None, dropout=0.1, **_):
+    def __init__(self, d, heads=4, layers=2, hidden=None, dropout=0.1, width=None, **_):
         super().__init__()
-        layer = nn.TransformerEncoderLayer(d, heads, hidden or 2 * d, dropout, batch_first=True, norm_first=True)
+        width = width or d
+        self.project = nn.Linear(d, width) if width != d else nn.Identity()
+        layer = nn.TransformerEncoderLayer(width, heads, hidden or 2 * width, dropout, batch_first=True,
+                                           norm_first=True)
         self.encoder = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
-        self.out = nn.Linear(d, 1)
+        self.out = nn.Linear(width, 1)
 
     def forward(self, x, mask):
         empty = ~mask.any(1)
         safe = mask | empty.unsqueeze(1)  # an all-padding row attends to itself rather than to nothing
-        h = self.encoder(x, src_key_padding_mask=~safe)
+        h = self.encoder(self.project(x), src_key_padding_mask=~safe)
         return self.out(masked_mean(h, mask)).squeeze(-1)
 
 
@@ -110,9 +128,34 @@ def parameters(module):
     return sum(p.numel() for p in module.parameters())
 
 
-def build_interaction(kind, d, *, rank=32, max_order=4, heads=4, layers=2, dropout=0.1, match=True):
-    """The interaction module. With `match`, the mlp's width h solves 3h^2 + (d + 4)h + 1 = the
-    higher-order module's parameter count (rounded to the nearest integer width)."""
+def fit(make, budget):
+    """make(size) for the size >= 1 whose parameter count is nearest `budget` (counts grow with size;
+    sizes are tried on the meta device, so no memory is spent on the large ones)."""
+    def count(size):
+        with torch.device("meta"):
+            return parameters(make(size))
+    hi = 1
+    while count(hi) < budget:
+        hi *= 2
+    lo = hi // 2 + 1 if hi > 1 else 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (mid + 1, hi) if count(mid) < budget else (lo, mid)
+    best = min((s for s in (lo - 1, lo) if s >= 1), key=lambda s: abs(count(s) - budget))
+    return make(best)
+
+
+def build_interaction(kind, d, *, rank=32, max_order=4, heads=4, layers=2, dropout=0.1, match=True, budget=0):
+    """The interaction module. With `budget` > 0 every kind is sized to about `budget` parameters
+    (see the module docstring). Otherwise, with `match`, the mlp's width h solves
+    3h^2 + (d + 4)h + 1 = the higher-order module's parameter count (rounded to the nearest width)."""
+    if budget > 0:
+        make = {"unary": lambda s: ItemMLP(d, hidden=s), "bilinear": lambda s: Bilinear(d, rank=s),
+                "mlp": lambda s: DeepSets(d, hidden=s), "higher_order": lambda s: HigherOrder(d, rank=s, max_order=max_order),
+                "attention": lambda s: SetAttention(d, heads=heads, layers=layers, dropout=dropout, width=s * heads)}
+        if kind not in make:
+            raise ValueError(kind)
+        return fit(make[kind], budget)
     if kind == "unary":
         return Unary(d)
     if kind == "bilinear":

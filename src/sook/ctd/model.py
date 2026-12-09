@@ -122,7 +122,8 @@ class CTDModel(nn.Module):
         self.encoder = TemporalEncoder(sem_dim, d, config.representation, config.dropout)
         self.interaction = build_interaction(config.interaction, d, rank=config.rank, max_order=config.max_order,
                                              heads=config.heads, layers=config.attention_layers,
-                                             dropout=config.dropout, match=config.match_parameters)
+                                             dropout=config.dropout, match=config.match_parameters,
+                                             budget=config.interaction_budget)
         self.decision = nn.Sequential(nn.Linear(2 * d, d), nn.GELU(), nn.Linear(d, len(D1_LABELS) + len(D2_LABELS)))
         self.evidence = nn.Linear(2 * d, 1)
 
