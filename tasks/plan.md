@@ -8,7 +8,8 @@
 - [x] P3 G2: `sook.ctd.probe_time`(날짜 회귀·순서·사건 대 시행일, 해시·순열·파싱 대조, test_ood_time 외삽)
 - [x] P4 G4: `calibration_targets`(version/decision/hybrid 분리), `evaluate run --recalibrate`, OOD 평균 ECE 표
 - [ ] A100: `sh experiments/ctd/run_1209.sh` (errors → llm → g3 → probe → recalibrate)
-- [ ] 결과로 main method 결정: TwinPO(32·33번 문서) 대 이산 확산 SlotDiff(`docs/34-diffusion-method.md`). SlotDiff는 관문 D0(raw view, oracle-reveal gain, SlotMDM 대 one-shot·위상 순서 AR)를 통과할 때만 main
+- [x] **12/10 결정: 처음 문제(LLM의 시간 지식 붕괴와 정정 전파)로 재고정.** main = 작은 LM(Qwen3-1.7B) + v3 쌍 기저 + TwinPO + keep/revise 선택적 수정, ACL 2027. SlotDiff(`docs/34-diffusion-method.md`)는 main에서 내림. 현재 계획은 `docs/35-research-map.md`
+- [ ] A100은 `STAGES="llm"`만 실행 (g3·probe·recalibrate는 새 GPU 시간 쓰지 않음)
 - 근거 보고서: `reports/SOOK 이산 확산 방법 설계.md`, `reports/SOOK 공개 시간 데이터 감사.md`(G1 조건부 통과: known-at·정정 전파·증명 감독은 공개 데이터에 없음)
 
 ## 상태
