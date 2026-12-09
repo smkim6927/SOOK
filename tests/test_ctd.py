@@ -22,6 +22,7 @@ from benchmarks.joint_dependency.generator import generate_split
 from sook.ctd import calibration as calib, losses, probe_time, report
 from sook.ctd.data import COL, INSUFFICIENT, ROLES, item_texts, load_examples, observe
 from sook.ctd.encoder import EmbeddingCache, HashEncoder
+from sook.ctd.evaluate import evaluate_run
 from sook.ctd.config import Config
 from sook.ctd.interactions import build_interaction, parameters
 from sook.ctd.model import CTDModel, collate
@@ -274,6 +275,16 @@ class RunTests(unittest.TestCase):
             self.assertEqual(m["candidates"]["recall"], 1.0)
             for method in ("raw", "temperature"):
                 self.assertIn(method, m["calibration"])
+                for target in ("version", "decision", "hybrid"):
+                    self.assertIn(method, m["calibration_targets"][target])
+            self.assertTrue(all(":" not in k for k in m["calibration"]))   # the old report keeps its methods
+            version = m["calibration_targets"]["version"]["raw"]
+            self.assertAlmostEqual(version["accuracy"], m["neural"]["jva"])
+            before = (folder / "calibration.pt").read_bytes()
+            again = evaluate_run(folder, splits=["test_iid"], recalibrate=True)["test_iid"]
+            self.assertEqual((folder / "calibration.pt").read_bytes(), before)        # kept as it was
+            self.assertTrue((folder / "calibration-targets.pt").exists())
+            self.assertEqual(set(again["calibration_targets"]), {"version", "decision", "hybrid"})
             with self.assertRaises(ValueError):                   # a calibration split may not be trained on
                 train(self.config(tmp, calibration_split="train"), Path(tmp) / "bad")
 
@@ -311,7 +322,7 @@ class ReportTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 report.main([tmp, "--aggregate"])
         rows = [line for line in out.getvalue().splitlines() if line.startswith("| higher_order")]
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)                     # joint table, then OOD ECE table
         self.assertIn("42, 777, 911", rows[0])
         self.assertIn("0.600 ± 0.100", rows[0])
 

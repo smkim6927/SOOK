@@ -30,6 +30,11 @@ Reported per split (metrics.json), never mixing tracks or calling a hybrid metho
                 accuracy of components of the same level and size); observed - reference > 0 means
                 errors co-occur more than independence predicts
   calibration   per confidence method (raw, temperature, logistic, latent): calibration.report
+                against hybrid joint exact match (kept as before)
+  calibration_targets  the same reports per target, each scored against its own correctness:
+                version (all versions right, jva), decision (decisions right), hybrid (both); raw
+                and temperature are version confidences, logistic and latent are fitted per target
+                on the calibration split. OOD ECE is the main calibration number (report.py).
 """
 import argparse
 from collections import defaultdict
@@ -57,18 +62,39 @@ def predict(model, examples, cache, batch_size=16, device="cpu"):
     return preds
 
 
+TARGETS = {"version": "jva", "decision": "decision", "hybrid": "joint"}  # target -> per-case row flag
+
+
+def _fitted(method, target):
+    """Calibrator key of a fitted method for a target ("logistic", "latent": hybrid, as before)."""
+    return method if target == "hybrid" else f"{method}:{target}"
+
+
 def confidences(preds, calibrators):
-    """{method: [confidence per case]} for the fitted calibrators."""
+    """{method: [confidence per case]} for the fitted calibrators (raw and temperature: the product of
+    the version probabilities; logistic and latent: fitted to one target each, see TARGETS)."""
     feats = calib.features([p["logits"] for p in preds])
     out = {"raw": feats[:, 0].exp().tolist()}
     if "temperature" in calibrators:
         t = calibrators["temperature"]
         out["temperature"] = calib.features([p["logits"] / t for p in preds])[:, 0].exp().tolist()
-    if "logistic" in calibrators:
-        out["logistic"] = torch.sigmoid(calibrators["logistic"](feats)).tolist()
-    if "latent" in calibrators:
-        latent = torch.stack([p["case_vector"] for p in preds]) if preds else torch.zeros(0, 1)
-        out["latent"] = torch.sigmoid(calibrators["latent"](latent, feats)).detach().tolist()
+    latent = torch.stack([p["case_vector"] for p in preds]) if preds else torch.zeros(0, 1)
+    for key, model in calibrators.items():
+        if key.split(":")[0] == "logistic":
+            out[key] = torch.sigmoid(model(feats)).tolist()
+        elif key.split(":")[0] == "latent":
+            out[key] = torch.sigmoid(model(latent, feats)).detach().tolist()
+    return out
+
+
+def calibration_by_target(conf, rows, bins):
+    """{target: {method: report}}: each target scored with the version confidences (raw, temperature)
+    and the methods fitted to that target."""
+    out = {}
+    for target, flag in TARGETS.items():
+        correct = [r[flag] for r in rows]
+        methods = {m: m for m in ("raw", "temperature")} | {m: _fitted(m, target) for m in ("logistic", "latent")}
+        out[target] = {m: calib.report(conf[key], correct, bins) for m, key in methods.items() if key in conf}
     return out
 
 
@@ -89,12 +115,13 @@ def fit_calibrators(preds, cases):
         width = max(len(lg) for lg, _ in rows)
         stacked = torch.stack([torch.nn.functional.pad(lg, (0, width - len(lg)), value=float("-inf")) for lg, _ in rows])
         out["temperature"] = calib.fit_temperature(stacked, torch.tensor([t for _, t in rows]))
-    correct = torch.tensor([float(p["_row"]["joint"]) for p in preds])
     feats = calib.features([p["logits"] for p in preds])
-    if len(set(correct.tolist())) == 2:  # both outcomes needed to fit a correctness model
-        out["logistic"] = calib.Logistic().fit(feats, correct)
-        latent = torch.stack([p["case_vector"] for p in preds])
-        out["latent"] = calib.LatentHead(latent.shape[-1]).fit(latent, feats, correct)
+    for target, flag in TARGETS.items():
+        correct = torch.tensor([float(p["_row"][flag]) for p in preds])
+        if len(set(correct.tolist())) == 2:  # both outcomes needed to fit a correctness model
+            out[_fitted("logistic", target)] = calib.Logistic().fit(feats, correct)
+            latent = torch.stack([p["case_vector"] for p in preds])
+            out[_fitted("latent", target)] = calib.LatentHead(latent.shape[-1]).fit(latent, feats, correct)
     return out
 
 
@@ -136,7 +163,8 @@ def evaluate(model, cases, examples, cache, calibrators=None, *, batch_size=16, 
         metrics["interval"] = {"joint_ci95": [lo, hi], "unit": "family_id"}
     metrics["dependence"] = dependence(preds, by_id)
     correct = [r["joint"] for r in rows]
-    metrics["calibration"] = {m: calib.report(c, correct, bins) for m, c in conf.items()}
+    metrics["calibration"] = {m: calib.report(c, correct, bins) for m, c in conf.items() if ":" not in m}
+    metrics["calibration_targets"] = calibration_by_target(conf, rows, bins)
     for p in preds:
         p["answer"] = answers[p["case_id"]]
     for m, cs in conf.items():
@@ -284,8 +312,10 @@ def check_run(run, encoder):
                            f"not {encoder.revision}")
 
 
-def evaluate_run(run, track="structured", transcriptions="", splits=None):
-    """Evaluate a trained run on a track; returns {split: metrics}."""
+def evaluate_run(run, track="structured", transcriptions="", splits=None, recalibrate=False):
+    """Evaluate a trained run on a track; returns {split: metrics}. `recalibrate` fits the calibrators
+    again on the run's calibration split (calibration-targets.pt; calibration.pt is kept as it is), so
+    a run trained before per-target calibrators gets them without retraining."""
     from sook.ctd.config import Config
     from sook.ctd.data import load_examples, read_transcriptions
     from sook.ctd.encoder import EmbeddingCache, build_encoder
@@ -299,11 +329,21 @@ def evaluate_run(run, track="structured", transcriptions="", splits=None):
     model = CTDModel(encoder.dim, config).to(device)
     model.load_state_dict(torch.load(run / "checkpoints" / "best.pt", weights_only=False)["model"])
     calibrators = torch.load(run / "calibration.pt", weights_only=False) if (run / "calibration.pt").exists() else {}
+    read = lambda split: [json.loads(line) for line in  # noqa: E731
+                          (Path(config.data) / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
+                          if line.strip()][:config.limit or None]
+    if recalibrate:
+        cases = read(config.calibration_split)
+        examples = load_examples(cases, visibility=config.visibility, lang=config.lang)
+        _, _, preds = evaluate(model, cases, examples, cache, {}, batch_size=config.batch_size, device=device,
+                               bins=config.calibration_bins)
+        calibrators = fit_calibrators(preds, cases)
+        tmp = run / "calibration-targets.tmp"
+        torch.save(calibrators, tmp)
+        tmp.replace(run / "calibration-targets.pt")
     out = {}
     for split in splits or config.test_splits:
-        lines = (Path(config.data) / f"{split}.jsonl").read_text(encoding="utf-8").splitlines()
-        cases = [json.loads(line) for line in lines]
-        cases = cases[:config.limit] if config.limit else cases
+        cases = read(split)
         attempted = read_transcriptions(transcriptions, split) if transcriptions else None
         if attempted is not None:  # both tracks on the cases the LLM was run on, so they compare
             cases = [c for c in cases if c["case_id"] in attempted]
@@ -327,6 +367,8 @@ def main(argv=None):
     r = sub.add_parser("run")
     r.add_argument("run")
     r.add_argument("--track", choices=("structured", "nl_extracted"), default="structured")
+    r.add_argument("--recalibrate", action="store_true",
+                   help="fit the per-target calibrators again on the calibration split (calibration-targets.pt)")
     r.add_argument("--transcriptions", default="", help="evaluation/jtd_llm.py run folder (extract mode)")
     r.add_argument("--splits", nargs="+")
     c = sub.add_parser("compare")
@@ -339,7 +381,7 @@ def main(argv=None):
     if args.command == "run":
         if args.track == "nl_extracted" and not args.transcriptions:
             parser.error("--track nl_extracted needs --transcriptions")
-        evaluate_run(args.run, args.track, args.transcriptions, args.splits)
+        evaluate_run(args.run, args.track, args.transcriptions, args.splits, args.recalibrate)
         return
     print(json.dumps(compare(args.run_a, args.run_b, args.splits, args.metric), indent=2))
 
