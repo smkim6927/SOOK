@@ -12,6 +12,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 py=${PYTHON:-./.venv-bench/bin/python}
+[ -x "$py" ] || py=$(command -v "$py") || { echo "no python at $py: set PYTHON"; exit 1; }
 export PYTHON="$py" PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export WANDB_PROJECT=${WANDB_PROJECT:-SOOK} WANDB_CONSOLE=${WANDB_CONSOLE:-off}
 runs=${RUN_DIR:-experiments/runs}
@@ -29,15 +30,20 @@ for stage in ${STAGES:-errors llm g3 probe recalibrate}; do
     llm)
         out=experiments/ctd/llm-errors-p1.md
         if [ ! -s "$out" ]; then
+            "$py" -c "import vllm" 2>/dev/null || { echo "$py has no vllm: set PYTHON to the venv that ran the 12/8 smoke"; exit 1; }
             # shellcheck disable=SC2086
-            "$py" -m evaluation.jtd_llm --data "$data" --splits $splits --modes extract guided staged \
-                --model "${MODEL:-Qwen/Qwen3-8B}" --reuse "$runs/jtd-llm-smoke" --output "$runs/jtd-llm-p1" > "$log" 2>&1
+            if ! "$py" -m evaluation.jtd_llm --data "$data" --splits $splits --modes extract guided staged \
+                --model "${MODEL:-Qwen/Qwen3-8B}" --reuse "$runs/jtd-llm-smoke" --output "$runs/jtd-llm-p1" > "$log" 2>&1; then
+                echo "llm stage failed; last lines of $log:"; tail -20 "$log"; exit 1
+            fi
             "$py" -m evaluation.jtd_errors "$runs/jtd-llm-p1" --data "$data" > "$out"
         fi
         ;;
     g3)
         out=experiments/ctd/g3-$host.md
-        [ -s "$out" ] || RUN_DIR="$runs" sh experiments/ctd/g3_budget.sh > "$log" 2>&1
+        if [ ! -s "$out" ] && ! RUN_DIR="$runs" sh experiments/ctd/g3_budget.sh > "$log" 2>&1; then
+            echo "g3 stage failed; last lines of $log:"; tail -20 "$log"; exit 1
+        fi
         ;;
     probe)
         out=experiments/ctd/probe-time/probe-time.md
