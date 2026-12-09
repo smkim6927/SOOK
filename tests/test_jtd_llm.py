@@ -1,5 +1,7 @@
 """SOOK-JTD LLM runner: reply parsing, transcription schema, oracle anchor, and end-to-end scoring
 with stand-in generators (no model)."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -7,28 +9,19 @@ import unittest
 
 from benchmarks.joint_dependency import logic
 from benchmarks.joint_dependency.generator import generate_split, generate_sweep
-from evaluation import jtd_llm
+from evaluation import jtd_errors, jtd_llm
 
-KIND_NAMES = {v: k for k, v in jtd_llm.KINDS.items()}
 
 
 def transcribe(data):
     """A perfect transcription of a case input in the EXTRACT schema."""
-    facts = {"requested_amount": data["facts"]["base"], **{k: v for k, v in data["facts"].items() if k != "base"}}
-    clause = lambda c: c and ({"id": c["id"], "type": c["type"], "events": c["events"],  # noqa: E731
-                               **{k: c[k] for k in ("op", "min") if k in c}} if c["type"] == "transitional"
-                              else {"id": c["id"], "type": c["type"], "rule": c["rule"]})
-    field = {v: k for k, v in jtd_llm.FIELDS.items()}
-    return {"facts": facts,
-            "events": [{"id": e["id"], "date": e["date"], "recorded": e["recorded"]} for e in data["events"]],
-            "rules": [{"id": r["id"], "kind": KIND_NAMES[r["kind"]], "fact": r["fact"], "anchor": r["anchor"],
-                       "lenity": r["lenity"],
-                       "versions": [{"id": v["id"], "promulgated": v["promulgated"], "effective": v["effective_from"],
-                                     "value": v["value"], "clause": clause(v["clause"])} for v in r["versions"]]}
-                      for r in data["rules"]],
-            "corrections": [{**c, "field": field[c["field"]]} for c in data["corrections"]],
-            "question": {"cutoff": data["question"]["known_at"], **{k: data["question"][k]
-                                                                    for k in ("rules", "decisions", "corrections")}}}
+    return jtd_llm.schema_view(data)
+
+
+def clause_pass(data):
+    """A perfect reply to the staged clause prompt."""
+    return {r["id"]: {"lenity": r["lenity"], "clauses": {v["id"]: v["clause"] for v in r["versions"]}}
+            for r in transcribe(data)["rules"]}
 
 
 class Stand:
@@ -45,6 +38,8 @@ class Stand:
 
 
 def perfect(case, prompt):
+    if prompt.startswith(jtd_llm.WORDS["en"]["clauses"][:40]):
+        return json.dumps(clause_pass(case["input"]))
     if prompt.startswith((jtd_llm.EXTRACT["en"][:40], jtd_llm.EXTRACT_NEUTRAL["en"][:40])):
         return "```json\n" + json.dumps(transcribe(case["input"])) + "\n```"
     g = case["gold"]
@@ -137,6 +132,135 @@ class RunnerTests(unittest.TestCase):
         del obj["question"]
         with self.assertRaises(jtd_llm.SchemaError):
             jtd_llm.to_input(obj)
+
+
+
+def run_modes(cases, how, modes, folder, extra=()):
+    """Metrics per condition of `modes` on `cases` written to `folder`/run (data in `folder`/data)."""
+    data, out = Path(folder) / "data", Path(folder) / "run"
+    data.mkdir(exist_ok=True)
+    (data / "mix.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases), encoding="utf-8")
+    args = jtd_llm.parse(["--data", str(data), "--splits", "mix", "--modes", *modes, "--output", str(out), *extra])
+    jtd_llm.run(args, Stand(cases, how))
+    return {cond: json.loads((out / cond / "mix" / "metrics.json").read_text())
+            for m in modes for cond in jtd_llm.CONDITIONS[m]}
+
+
+class GuidedStagedRetryTests(unittest.TestCase):
+    """Release v2 cases (neutral text) through the guided, staged and retry passes."""
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = list(logic.generate_split("test_ood_arity", 4, seed=7)) + list(logic.generate_sweep("op", 1, seed=7))
+
+    def run_with(self, how, modes, extra=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            return run_modes(self.cases, how, modes, tmp, extra)
+
+    def test_perfect_replies_score_perfectly(self):
+        for cond, m in self.run_with(perfect, ["guided", "staged"]).items():
+            self.assertEqual(m["joint"]["rate"], 1.0, cond)
+            self.assertEqual(m["unparsed"] + m["schema_errors"] + m["execute_errors"], 0, cond)
+            if cond.endswith("_retry"):
+                self.assertEqual(m["retry"], {"asked": 0, "executed": 0})
+
+    def test_retry_asks_failed_transcriptions_once_with_the_error(self):
+        broken = {c["case_id"] for c in self.cases[::2]}
+        asked = []
+
+        def how(case, prompt):
+            if jtd_llm.WORDS["en"]["retry"].split("{previous}")[0].split("\n\n")[1] in prompt:
+                asked.append(prompt)
+                return json.dumps(transcribe(case["input"]))
+            obj = transcribe(case["input"])
+            if case["case_id"] in broken:
+                obj["rules"][0]["anchor"] = "E99"
+            return json.dumps(obj)
+        result = self.run_with(how, ["guided"])
+        self.assertEqual(result["guided"]["execute_errors"], len(broken))
+        self.assertEqual(result["guided_retry"]["joint"]["rate"], 1.0)
+        self.assertEqual(result["guided_retry"]["retry"], {"asked": len(broken), "executed": len(broken)})
+        self.assertEqual(len(asked), len(broken))
+        self.assertTrue(all('"E99"' in p and "cannot execute" in p for p in asked))
+        self.assertTrue(all(p.startswith(jtd_llm.guided_prompt("en")) for p in asked))
+
+    def test_staged_takes_the_clauses_from_the_clause_pass(self):
+        prompts = []
+
+        def how(case, prompt):
+            prompts.append(prompt)
+            if prompt.startswith(jtd_llm.WORDS["en"]["clauses"][:40]):
+                return json.dumps(clause_pass(case["input"]))
+            obj = transcribe(case["input"])
+            for r in obj["rules"]:
+                r["lenity"] = None
+                for v in r["versions"]:
+                    v["clause"] = None
+            return json.dumps(obj)
+        result = self.run_with(how, ["extract", "staged"])
+        self.assertLess(result["extract"]["joint"]["rate"], 1.0)
+        self.assertEqual(result["staged"]["joint"]["rate"], 1.0)
+        clause_prompts = [p for p in prompts if p.startswith(jtd_llm.WORDS["en"]["clauses"][:40])]
+        self.assertEqual(len(clause_prompts), len(self.cases))  # extract replies are cached, not asked again
+        self.assertTrue(all("R1 (R1.v1" in p for p in clause_prompts))
+
+    def test_original_prompts_and_cache_are_reused_read_only(self):
+        config = {"prompts": jtd_llm._sha(json.dumps([jtd_llm.INSTRUCTIONS["en"], jtd_llm.INSTRUCTIONS_NEUTRAL["en"],
+                                                      jtd_llm.COT["en"], jtd_llm.EXTRACT["en"],
+                                                      jtd_llm.EXTRACT_NEUTRAL["en"], jtd_llm.TOKENS]))}
+        self.assertEqual(config["prompts"], "e29bee332c38")  # changing it invalidates every archived reply cache
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            run_modes(self.cases, perfect, ["extract"], first)
+            store = Path(first) / "run" / "extract" / "mix" / "replies.jsonl"
+            before = store.read_bytes()
+
+            def no_extract(case, prompt):
+                self.assertFalse(prompt.startswith(jtd_llm.EXTRACT_NEUTRAL["en"]) and "Your previous answer" not in prompt
+                                 and not prompt.startswith(jtd_llm.guided_prompt("en")))
+                return perfect(case, prompt)
+            result = run_modes(self.cases, no_extract, ["extract", "staged"], second,
+                               ["--reuse", str(Path(first) / "run")])
+            self.assertEqual(store.read_bytes(), before)
+            copied = Path(second) / "run" / "extract" / "mix" / "replies.jsonl"
+            self.assertEqual(len(copied.read_text().splitlines()), len(self.cases))
+            self.assertEqual(result["staged"]["joint"]["rate"], 1.0)
+
+    def test_guided_and_clause_prompts_need_the_neutral_phrasebook(self):
+        v1 = next(iter(generate_split("test_heldout", 1, seed=7)))
+        with self.assertRaises(ValueError):
+            jtd_llm.prompt(v1, "guided", "en")
+        self.assertIn(jtd_llm.render(jtd_llm.EXAMPLE, "en", "neutral"), jtd_llm.guided_prompt("en"))
+
+    def test_merge_keeps_the_first_pass_where_the_clause_pass_is_silent(self):
+        first = transcribe(self.cases[-1]["input"])
+        rid = first["rules"][0]["id"]
+        vid = first["rules"][0]["versions"][0]["id"]
+        merged = jtd_llm.merge(first, {rid: {"clauses": {vid: {"id": "X9", "type": "exemption", "rule": rid}}}})
+        self.assertEqual(merged["rules"][0]["versions"][0]["clause"]["id"], "X9")
+        self.assertEqual(merged["rules"][0]["lenity"], first["rules"][0]["lenity"])
+        self.assertEqual(jtd_llm.merge(first, None), first)
+        self.assertEqual(jtd_llm.merge(first, {rid: "garbage"}), first)
+
+
+class ErrorReportTests(unittest.TestCase):
+    def test_report_lists_clause_errors_with_gold_and_transcribed(self):
+        cases = list(logic.generate_sweep("op", 1, seed=7))
+
+        def misread(case, prompt):
+            obj = transcribe(case["input"])
+            for r in obj["rules"]:
+                for v in r["versions"]:
+                    if v["clause"] and v["clause"].get("op") == "at_least":
+                        v["clause"] = {k: x for k, x in v["clause"].items() if k != "min"} | {"op": "all"}
+            return json.dumps(obj)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_modes(cases, misread, ["extract"], tmp)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                jtd_errors.main([str(Path(tmp) / "run"), "--data", str(Path(tmp) / "data"), "--conditions", "extract"])
+        text = out.getvalue()
+        self.assertIn("| clause | transitional/at_least |", text)
+        self.assertIn("wrong:min,op", text)
+        self.assertIn('"op": "at_least"', text)
 
 
 if __name__ == "__main__":

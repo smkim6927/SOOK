@@ -15,6 +15,15 @@ Modes (one generation per case and mode):
            lenity clause and every version's clause (transitional or exemption) taken from the gold
            structure, which separates reading the clauses from reading the dated records. Oracle
            conditions use gold and are diagnostics, never baselines.
+  guided   extract with a line-to-JSON glossary and a worked example of the neutral phrasebook
+           (release v2 text only): conditions `guided`, `guided_retry` and `guided_oracle_clause`
+  staged   extract, then a second pass that copies only the override and clause lines for the rule and
+           version ids of the first pass, merged into it (release v2 text only): `staged`, `staged_retry`
+  `<mode>_retry`: a transcription that has no JSON object, does not fit the schema or cannot be
+  executed is asked for once more with the previous answer and the error message (the transcription
+  prompt of the mode: guided for guided, extract for staged); every other case keeps its first answer.
+  Prompts and token budgets of the original modes are unchanged, so their cached replies stay valid;
+  --reuse RUN reads cached replies from earlier runs (read-only) and copies them into --output.
 
 A reply with no JSON object, a transcription that does not fit the schema, or one the resolver
 cannot execute is an empty prediction (every output wrong) and is counted by cause, with the error
@@ -33,7 +42,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from benchmarks.joint_dependency.render import INSTRUCTIONS, INSTRUCTIONS_NEUTRAL, instructions
+from benchmarks.joint_dependency.render import (FACT_NAMES, INSTRUCTIONS, INSTRUCTIONS_NEUTRAL, RULE_NAMES, TEMPLATES,
+                                                 instructions, render, show_value)
 from benchmarks.joint_dependency.resolver import derive
 from evaluation.bench_qa import repo_commit
 from evaluation.joint_metrics import by_factor, score_all, summarize
@@ -89,11 +99,71 @@ EXTRACT_NEUTRAL = {  # release v2 (neutral phrasebook, clause operators); same s
         'kind: threshold = 속성 조건, rate = 배율, cap = 상한, clawback = 공제율. "requested_amount"는 기준량이다. '
         '숫자는 적힌 그대로(8,700 단위 -> 8700, 40% -> 40).'),
 }
-TOKENS = {"direct": 1024, "cot": 4096, "extract": 4096}
+TOKENS = {"direct": 1024, "cot": 4096, "extract": 4096}  # part of the cache key of the original modes: keep
+MORE_TOKENS = {"guided": 4096, "clauses": 2048, "retry": 4096}
 CONDITIONS = {"direct": ("direct",), "cot": ("cot",),
-              "extract": ("extract", "extract_oracle_anchor", "extract_oracle_clause")}
+              "extract": ("extract", "extract_oracle_anchor", "extract_oracle_clause"),
+              "guided": ("guided", "guided_retry", "guided_oracle_clause"),
+              "staged": ("staged", "staged_retry")}
+TRANSCRIBED = ("extract", "guided", "staged")  # modes whose reply is a transcription the resolver executes
 KINDS = {"threshold": "gate", "rate": "rate", "cap": "cap", "clawback": "penalty"}
 FIELDS = {"date": "date", "effective": "effective_from", "value": "value"}
+EXAMPLE = {  # a hand-made case for the worked example of the guided prompt (not from any split)
+    "facts": {"base": 5200, "score": 71},
+    "events": [{"id": "E1", "type": "filed", "date": "2031-02-03", "recorded": "2031-02-04"},
+               {"id": "E2", "type": "approved", "date": None, "recorded": "2031-03-10"},
+               {"id": "E3", "type": "executed", "date": "2031-05-20", "recorded": "2031-05-21"},
+               {"id": "E4", "type": "violation", "date": "2031-08-02", "recorded": "2031-09-01"}],
+    "rules": [{"id": "R1", "kind": "gate", "fact": "score", "anchor": "E1", "lenity": None,
+               "versions": [{"id": "R1.v1", "promulgated": "2030-11-01", "effective_from": "2031-01-01", "value": 60,
+                             "clause": None},
+                            {"id": "R1.v2", "promulgated": "2031-01-15", "effective_from": "2031-02-01", "value": 75,
+                             "clause": {"id": "X1", "type": "transitional", "events": ["E1", "E2", "E3"],
+                                        "op": "at_least", "min": 2}}]},
+              {"id": "R2", "kind": "penalty", "fact": None, "anchor": "E4", "lenity": {"id": "X2", "event": "E3"},
+               "versions": [{"id": "R2.v1", "promulgated": "2030-12-01", "effective_from": "2031-01-01", "value": 30,
+                             "clause": None},
+                            {"id": "R2.v2", "promulgated": "2031-06-01", "effective_from": "2031-07-01", "value": 50,
+                             "clause": {"id": "X3", "type": "exemption", "rule": "R1"}}]}],
+    "corrections": [{"id": "C1", "recorded": "2031-09-05", "target": "E4", "field": "date", "value": "2031-06-25"}],
+    "question": {"known_at": "2031-09-03", "rules": ["R1", "R2"], "decisions": ["D1", "D2"], "corrections": ["C1"]},
+}
+WORDS = {
+    "en": {"head": "How the lines of a case file map to the JSON (line -> JSON part):",
+           "lenity_note": 'An override line belongs to the rule line above it; a rule without one has "lenity": null.',
+           "clause_note": 'A fall-back line belongs to the version line directly above it; a version without one has '
+                          '"clause": null.',
+           "copy_note": 'List every event of a clause in the order written and copy every id exactly; "issued" is '
+                        '"promulgated".',
+           "example": "A worked example. Case file:", "its_json": "Its JSON:", "now": "Now the case file to transcribe:",
+           "event": "<event name>",
+           "clauses": 'Copy only the override lines and the fall-back lines of this case file into one JSON object. '
+                      'Do not decide anything.\n'
+                      '{"R1": {"lenity": null or {"id": "X2", "event": "E3"},\n'
+                      '        "clauses": {"R1.v1": null or {"id": "X1", "type": "transitional", "events": ["E1", "E2"], '
+                      '"op": "all" | "any" | "at_least" | "none", "min": <number, at_least only>}\n'
+                      '                              or {"id": "X3", "type": "exemption", "rule": "R2"}}}}',
+           "ask": "Give one entry for each of these rules and, inside it, one entry for each of its versions: {ids}. "
+                  "Answer with the JSON object only.",
+           "retry": "{prompt}\n\nYour previous answer:\n{previous}\n\nIt cannot be used: {error}\n"
+                    "Return the corrected JSON object only.",
+           "no_json": "the reply has no JSON object", "schema": "it does not fit the schema ({})",
+           "execute": "the resolver cannot execute it ({})"},
+    "ko": {"head": "사건 기록의 줄과 JSON의 대응(줄 -> JSON 부분):",
+           "lenity_note": '우선 규칙 줄은 바로 위 규칙 줄에 속한다. 그런 줄이 없는 규칙은 "lenity": null이다.',
+           "clause_note": '되돌림 줄은 바로 위 버전 줄에 속한다. 그런 줄이 없는 버전은 "clause": null이다.',
+           "copy_note": '조항의 사건은 적힌 순서대로 모두 적고 ID는 그대로 옮긴다. "공포"는 "promulgated", '
+                        '"시행"은 "effective"이다.',
+           "example": "예시. 사건 기록:", "its_json": "JSON:", "now": "옮겨 적을 사건 기록:", "event": "<사건 이름>",
+           "clauses": '이 사건 기록에서 우선 규칙 줄과 되돌림 줄만 JSON 하나로 옮겨 적는다. 아무것도 판단하지 않는다.\n'
+                      '{"R1": {"lenity": null 또는 {"id": "X2", "event": "E3"},\n'
+                      '        "clauses": {"R1.v1": null 또는 {"id": "X1", "type": "transitional", "events": ["E1", "E2"], '
+                      '"op": "all" | "any" | "at_least" | "none", "min": <숫자, at_least만>}\n'
+                      '                              또는 {"id": "X3", "type": "exemption", "rule": "R2"}}}}',
+           "ask": "다음 규칙마다 항목 하나, 그 안에 버전마다 항목 하나를 쓴다: {ids}. JSON만 답한다.",
+           "retry": "{prompt}\n\n이전 답:\n{previous}\n\n이 답은 쓸 수 없다: {error}\n고친 JSON만 답한다.",
+           "no_json": "답에 JSON이 없다", "schema": "스키마에 맞지 않는다({})", "execute": "실행기가 실행하지 못한다({})"},
+}
 PARTS = ("facts.base", "events.date", "events.recorded", "rules.kind", "rules.anchor", "rules.lenity", "rules.fact",
          "versions.promulgated", "versions.effective_from", "versions.value", "versions.clause", "corrections",
          "question")
@@ -297,24 +367,27 @@ def transcription(data, gold):
 
 
 def predictions(cases, replies, mode):
-    """{condition: (predictions by case id, per-case diagnostics)} for one mode's replies."""
-    out = {c: ({}, {}) for c in CONDITIONS[mode]}
+    """{condition: (predictions by case id, per-case diagnostics)} for one mode's replies (retry
+    conditions are scored by `run` from the retried replies)."""
+    conds = [c for c in CONDITIONS[mode] if not c.endswith("_retry")]
+    oracles = {"": lambda data, gold: data, "_oracle_anchor": oracle_anchor, "_oracle_clause": oracle_clause}
+    out = {c: ({}, {}) for c in conds}
     for case in cases:
         reply, cid = replies[case["case_id"]], case["case_id"]
         obj = last_json(reply)
-        if mode != "extract":
+        if mode not in TRANSCRIBED:
             out[mode][0][cid] = answer(obj)
             out[mode][1][cid] = {"parsed": obj is not None}
             continue
         try:
             data = to_input(obj if obj is not None else {})
         except SchemaError as exc:
-            for cond in CONDITIONS[mode]:
+            for cond in conds:
                 out[cond][1][cid] = {"parsed": obj is not None, "schema": str(exc)}
             continue
         parts, extra, errors = transcription(data, case["input"])
-        for cond, used in (("extract", data), ("extract_oracle_anchor", oracle_anchor(data, case["input"])),
-                           ("extract_oracle_clause", oracle_clause(data, case["input"]))):
+        for cond in conds:
+            used = oracles[cond[len(mode):]](data, case["input"])
             # the transcription is kept: it is the natural-language track's predicted structure (src/sook/ctd)
             info = {"parsed": True, "parts": parts, "extra": extra, "errors": errors, "transcription": used}
             try:
@@ -369,11 +442,214 @@ def _sha(text):
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def prompt(case, mode, lang):
+def schema_view(data, fact_names=None):
+    """The EXTRACT-schema object of a resolver input (a perfect transcription), facts named by `fact_names`."""
+    name = lambda k: (fact_names or {}).get(k, k)  # noqa: E731
+    kinds, fields = {v: k for k, v in KINDS.items()}, {v: k for k, v in FIELDS.items()}
+    clause = lambda c: c and ({"id": c["id"], "type": c["type"], "events": c["events"],  # noqa: E731
+                               **{k: c[k] for k in ("op", "min") if k in c}} if c["type"] == "transitional"
+                              else {"id": c["id"], "type": c["type"], "rule": c["rule"]})
+    return {"facts": {"requested_amount": data["facts"]["base"],
+                      **{name(k): v for k, v in data["facts"].items() if k != "base"}},
+            "events": [{"id": e["id"], "date": e["date"], "recorded": e["recorded"]} for e in data["events"]],
+            "rules": [{"id": r["id"], "kind": kinds[r["kind"]], "fact": r["fact"] and name(r["fact"]),
+                       "anchor": r["anchor"], "lenity": r["lenity"],
+                       "versions": [{"id": v["id"], "promulgated": v["promulgated"], "effective": v["effective_from"],
+                                     "value": v["value"], "clause": clause(v["clause"])} for v in r["versions"]]}
+                      for r in data["rules"]],
+            "corrections": [{**c, "field": fields[c["field"]]} for c in data["corrections"]],
+            "question": {"cutoff": data["question"]["known_at"],
+                         **{k: data["question"][k] for k in ("rules", "decisions", "corrections")}}}
+
+
+def glossary(lang, clauses_only=False):
+    """Lines of the neutral phrasebook, each with the JSON part it becomes (built from the templates)."""
+    t, w, book = TEMPLATES[lang, "neutral"], WORDS[lang], "neutral"
+    line = lambda key, **kw: t[key].strip().format(**kw)  # noqa: E731
+    ev, attr = w["event"], FACT_NAMES[lang, book]["score"]
+    items = t["sep"].join(t["item"].format(name=ev, id=e) for e in ("E1", "E2", "E4"))
+    tr = '"clause": {"id": "X1", "type": "transitional", "events": ["E1", "E2", "E4"], '
+    rows = [
+        (line("lenity", id="X2", event="E3", name=ev), '"lenity": {"id": "X2", "event": "E3"}'),
+        (line("transitional", id="X1", events=items), tr + '"op": "all"}'),
+        (line("tr_any", id="X1", events=items), tr + '"op": "any"}'),
+        (line("tr_at_least", id="X1", events=items, min=2), tr + '"op": "at_least", "min": 2}'),
+        (line("tr_none", id="X1", events=items), tr + '"op": "none"}'),
+        (line("exemption", id="X3", rule_id="R1"), '"clause": {"id": "X3", "type": "exemption", "rule": "R1"}'),
+    ]
+    if not clauses_only:
+        rows = [
+            (line("fact", fact=attr, value="71"), f'"facts": {{"{attr}": 71}}'),
+            (line("fact", fact=FACT_NAMES[lang, book]["base"], value=show_value(5200, "money", lang, book)),
+             '"facts": {"requested_amount": 5200}'),
+            (line("event_missing", id="E2", name=ev, recorded="2031-03-10"),
+             '{"id": "E2", "date": null, "recorded": "2031-03-10"}'),
+            (line("rule", id="R1", title=RULE_NAMES[lang, book]["score"], anchor="E1", anchor_name=ev),
+             f'{{"id": "R1", "kind": "threshold", "fact": "{attr}", "anchor": "E1"}}'),
+            (line("rule", id="R2", title=RULE_NAMES[lang, book]["penalty"], anchor="E4", anchor_name=ev),
+             '{"id": "R2", "kind": "clawback", "fact": null, "anchor": "E4"}'),
+            (line("version", id="R1.v2", start="2031-02-01", promulgated="2031-01-15", value="75"),
+             '{"id": "R1.v2", "promulgated": "2031-01-15", "effective": "2031-02-01", "value": 75}'),
+            *rows,
+            (line("fix_date", id="C1", recorded="2031-09-05", target="E4", day="2031-06-25"),
+             '{"id": "C1", "recorded": "2031-09-05", "target": "E4", "field": "date", "value": "2031-06-25"}'),
+            (line("fix_start", id="C2", recorded="2031-09-06", target="R1.v2", day="2031-02-10"),
+             '{"id": "C2", "recorded": "2031-09-06", "target": "R1.v2", "field": "effective", "value": "2031-02-10"}'),
+            (line("fix_value", id="C3", recorded="2031-09-07", target="R2.v2", value=show_value(40, "percent", lang, book)),
+             '{"id": "C3", "recorded": "2031-09-07", "target": "R2.v2", "field": "value", "value": 40}'),
+            (line("ask_cut", known_at="2031-09-03"), '"cutoff": "2031-09-03"'),
+            (line("ask_all"), '"cutoff": null'),
+            (line("targets", rules="R1, R2", decisions="D1, D2", corrections=t["none"]),
+             '"rules": ["R1", "R2"], "decisions": ["D1", "D2"], "corrections": []'),
+        ]
+    notes = [w["lenity_note"], w["clause_note"], w["copy_note"]]
+    return "\n".join([w["head"], *(f"{a} -> {b}" for a, b in rows), *notes])
+
+
+def guided_prompt(lang):
+    """EXTRACT_NEUTRAL, the glossary and the worked example; the case text follows."""
+    w, example = WORDS[lang], schema_view(EXAMPLE, FACT_NAMES[lang, "neutral"])
+    return "\n\n".join([EXTRACT_NEUTRAL[lang], glossary(lang), w["example"] + "\n" + render(EXAMPLE, lang, "neutral"),
+                        w["its_json"] + "\n" + json.dumps(example, ensure_ascii=False), w["now"]])
+
+
+def clause_ids(obj):
+    """'R1 (R1.v1, R1.v2); R2 (R2.v1)' from a first-pass transcription, or None if it lists no rule."""
+    rules = obj.get("rules") if isinstance(obj, dict) else None
+    parts = []
+    for r in rules if isinstance(rules, list) else []:
+        if isinstance(r, dict) and "id" in r:
+            versions = [str(v["id"]) for v in r.get("versions") or [] if isinstance(v, dict) and "id" in v]
+            parts.append(f"{r['id']} ({', '.join(versions)})")
+    return "; ".join(parts) or None
+
+
+def merge(first, second):
+    """`first` (a transcription) with each rule's lenity clause and each version's clause taken from
+    `second` (a clause pass: {rule id: {"lenity": ..., "clauses": {version id: ...}}}) where it gives one."""
+    out = copy.deepcopy(first)
+    if not isinstance(second, dict):
+        return out
+    for r in out.get("rules") if isinstance(out.get("rules"), list) else []:
+        got = second.get(str(r.get("id"))) if isinstance(r, dict) else None
+        if not isinstance(got, dict):
+            continue
+        if "lenity" in got:
+            r["lenity"] = got["lenity"]
+        clauses = got.get("clauses")
+        for v in r.get("versions") or [] if isinstance(clauses, dict) else []:
+            if isinstance(v, dict) and str(v.get("id")) in clauses:
+                v["clause"] = clauses[str(v["id"])]
+    return out
+
+
+def failure(diagnostics, lang):
+    """Why a transcription gave no prediction, for the retry prompt (None if it gave one)."""
+    w = WORDS[lang]
+    if not diagnostics.get("parsed"):
+        return w["no_json"]
+    if "schema" in diagnostics:
+        return w["schema"].format(diagnostics["schema"])
+    if "execute" in diagnostics:
+        return w["execute"].format(diagnostics["execute"])
+    return None
+
+
+def prompt(case, mode, lang, ids=None):
     text, book = case["nl"][lang], case["nl"]["book"]
-    if mode == "extract":
+    if mode in ("guided", "clauses") and book != "neutral":
+        raise ValueError(f"the {mode} prompt is written for the neutral phrasebook (release v2), not {book!r}")
+    if mode in ("extract", "staged"):
         return (EXTRACT_NEUTRAL if book == "neutral" else EXTRACT)[lang] + "\n\n" + text
+    if mode == "guided":
+        return guided_prompt(lang) + "\n\n" + text
+    if mode == "clauses":
+        return "\n".join([WORDS[lang]["clauses"], glossary(lang, clauses_only=True),
+                          WORDS[lang]["ask"].format(ids=ids)]) + "\n\n" + text
     return instructions(lang, book) + "\n\n" + text + (COT[lang] if mode == "cot" else "")
+
+
+class _Lazy:
+    """The generator, loaded on first use (a run that only rescores cached replies loads no model)."""
+    def __init__(self, args, config, generate):
+        self.args, self.config, self.generate = args, config, generate
+
+    def __call__(self, prompts, tokens, label):
+        if self.generate is None:
+            from sook.llm import Generator
+            self.generate = Generator(self.args.model, self.args.revision, self.args.backend, self.args.max_model_len)
+            self.config["model_commit"] = self.generate.commit
+        with progress(len(prompts), label, "case") as bar:
+            return self.generate(prompts, tokens, bar=bar)
+
+
+def _key(config, args, split, mode):
+    """The cache key of a mode's first replies (unchanged for direct, cot and extract)."""
+    fields = {k: config[k] for k in ("model", "revision", "lang", "prompts")}
+    if mode not in CONDITIONS or mode in ("guided", "staged"):
+        fields["prompts_v2"] = config["prompts_v2"]
+    return _sha(json.dumps(fields | {"split": split, "mode": mode, "max_model_len": args.max_model_len}, sort_keys=True))
+
+
+def _replies(args, folder, split, prompts, keys, tokens, generate):
+    """{case id: reply} for `prompts` ({case id: prompt}): replies cached under --output (or, read-only,
+    under a --reuse run, then copied to --output) with the case's key; the rest generated and appended."""
+    store = args.output / folder / split / "replies.jsonl"
+    found, kept = {}, set()
+    for root in [*args.reuse, args.output]:  # --output wins; within a file the last line wins
+        path = root / folder / split / "replies.jsonl"
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                r = json.loads(line)
+                if r.get("case_id") in prompts and r.get("key") == keys[r["case_id"]]:
+                    found[r["case_id"]] = r["reply"]
+                    if root == args.output:
+                        kept.add(r["case_id"])
+    todo = [cid for cid in prompts if cid not in found]
+    texts = generate([prompts[cid] for cid in todo], tokens, f"{folder}/{split}") if todo else []
+    new = [(cid, found[cid]) for cid in prompts if cid in found and cid not in kept] + list(zip(todo, texts, strict=True))
+    if new:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        with store.open("a", encoding="utf-8") as out:
+            for cid, text in new:
+                found[cid] = text
+                out.write(json.dumps({"key": keys[cid], "case_id": cid, "reply": text}, ensure_ascii=False) + "\n")
+    return found
+
+
+def _first(args, config, cases, split, mode, generate):
+    """{case id: reply} of a mode's first pass; staged: the extract reply with the clause pass merged in."""
+    lang = args.lang
+    if mode != "staged":
+        prompts = {c["case_id"]: prompt(c, mode, lang) for c in cases}
+        key = _key(config, args, split, mode)
+        keys = {cid: key if mode in TOKENS else _sha(key + p) for cid, p in prompts.items()}
+        return _replies(args, mode, split, prompts, keys, TOKENS.get(mode) or MORE_TOKENS[mode], generate)
+    first = _first(args, config, cases, split, "extract", generate)
+    ids = {c["case_id"]: clause_ids(last_json(first[c["case_id"]])) for c in cases}
+    prompts = {c["case_id"]: prompt(c, "clauses", lang, ids[c["case_id"]]) for c in cases if ids[c["case_id"]]}
+    key = _key(config, args, split, "staged")
+    second = _replies(args, "staged", split, prompts, {cid: _sha(key + p) for cid, p in prompts.items()},
+                      MORE_TOKENS["clauses"], generate)
+    return {cid: json.dumps(merge(last_json(text), last_json(second[cid])), ensure_ascii=False) if cid in second else text
+            for cid, text in first.items()}
+
+
+def _retry(args, config, cases, split, mode, replies, diagnostics, generate):
+    """(replies with the failed transcriptions asked for once more, the retried case ids)."""
+    base = "guided" if mode == "guided" else "extract"
+    prompts = {}
+    for c in cases:
+        why = failure(diagnostics[c["case_id"]], args.lang)
+        if why is not None:
+            obj = last_json(replies[c["case_id"]])
+            previous = json.dumps(obj, ensure_ascii=False) if obj is not None else replies[c["case_id"]][-3000:] or "-"
+            prompts[c["case_id"]] = WORDS[args.lang]["retry"].format(prompt=prompt(c, base, args.lang),
+                                                                     previous=previous, error=why)
+    key = _key(config, args, split, f"{mode}_retry")
+    again = _replies(args, f"{mode}_retry", split, prompts, {cid: _sha(key + p) for cid, p in prompts.items()},
+                     MORE_TOKENS["retry"], generate)
+    return {**replies, **again}, set(prompts)
 
 
 def run(args, generate=None):
@@ -384,55 +660,52 @@ def run(args, generate=None):
               "prompts": _sha(json.dumps([INSTRUCTIONS[args.lang], INSTRUCTIONS_NEUTRAL[args.lang], COT[args.lang],
                                           EXTRACT[args.lang], EXTRACT_NEUTRAL[args.lang], TOKENS])),
               "scorer": "jtd-joint-v1"}
+    if any(m in ("guided", "staged") for m in args.modes):  # only then, so the original runs keep their ids
+        config["prompts_v2"] = _sha(json.dumps([guided_prompt(args.lang), glossary(args.lang, clauses_only=True),
+                                                WORDS[args.lang], MORE_TOKENS], ensure_ascii=False))
     args.output.mkdir(parents=True, exist_ok=True)
+    generate = _Lazy(args, config, generate)
     for split in args.splits:
         with (args.data / f"{split}.jsonl").open(encoding="utf-8") as src:
             cases = [json.loads(line) for line in src if line.strip()][:args.limit]
         for mode in args.modes:
-            key = _sha(json.dumps({k: config[k] for k in ("model", "revision", "lang", "prompts")}
-                                  | {"split": split, "mode": mode, "max_model_len": args.max_model_len}, sort_keys=True))
-            store = args.output / mode / split / "replies.jsonl"
-            replies = {}
-            if store.exists():
-                for line in store.read_text(encoding="utf-8").splitlines():
-                    r = json.loads(line)
-                    if r.get("key") == key:
-                        replies[r["case_id"]] = r["reply"]
-            todo = [c for c in cases if c["case_id"] not in replies]
-            if todo:
-                if generate is None:
-                    from sook.llm import Generator
-                    generate = Generator(args.model, args.revision, args.backend, args.max_model_len)
-                    config["model_commit"] = generate.commit
-                with progress(len(todo), f"{mode}/{split}", "case") as bar:
-                    texts = generate([prompt(c, mode, args.lang) for c in todo], TOKENS[mode], bar=bar)
-                store.parent.mkdir(parents=True, exist_ok=True)
-                with store.open("a", encoding="utf-8") as out:
-                    for c, text in zip(todo, texts, strict=True):
-                        replies[c["case_id"]] = text
-                        out.write(json.dumps({"key": key, "case_id": c["case_id"], "reply": text}, ensure_ascii=False) + "\n")
-            for cond, (preds, diag) in predictions(cases, replies, mode).items():
-                rows, result = metrics(cases, preds, diag)
-                folder = args.output / cond / split
-                folder.mkdir(parents=True, exist_ok=True)
-                with (folder / "predictions.jsonl").open("w", encoding="utf-8") as out:
-                    for c, row in zip(cases, rows, strict=True):
-                        out.write(json.dumps({**row, "prediction": preds.get(c["case_id"]),
-                                              "diagnostics": diag.get(c["case_id"])}, ensure_ascii=False) + "\n")
-                result = {"condition": cond, "split": split, "config": config, **result}
-                (folder / "metrics.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-                print(f"{cond}/{split}: joint {result['joint']['rate']:.3f}, JVA {result['jva']['rate']:.3f}, "
-                      f"unparsed {result['unparsed']}, schema {result['schema_errors']}, execute {result['execute_errors']}",
-                      flush=True)
-                run_id = f"jtd-{cond}-{split}-" + _sha(json.dumps({**config, "split": split, "condition": cond}, sort_keys=True))
-                with tracking(f"jtd/{cond}/{split}", folder, {**config, "split": split, "condition": cond},
-                              group=f"jtd-{args.model.split('/')[-1]}", job_type=cond, id=run_id, resume="allow") as wb:
-                    if wb is not None:
-                        wb.summary.update({"joint": result["joint"]["rate"], "jva": result["jva"]["rate"],
-                                           "decision": result["decision_accuracy"]["rate"],
-                                           **{f"level/{k}": v["rate"] for k, v in result["by_level"].items()},
-                                           **{f"order/{k}": v["rate"] for k, v in result["by_order"].items()}})
+            replies = _first(args, config, cases, split, mode, generate)
+            scored = predictions(cases, replies, mode)
+            extra = {}
+            if f"{mode}_retry" in CONDITIONS[mode]:
+                retried, asked = _retry(args, config, cases, split, mode, replies, scored[mode][1], generate)
+                preds, diag = predictions(cases, retried, mode)[mode]
+                for cid in asked:
+                    diag[cid]["retried"] = True
+                scored[f"{mode}_retry"] = (preds, diag)
+                extra[f"{mode}_retry"] = {"retry": {"asked": len(asked), "executed": sum(cid in preds for cid in asked)}}
+            for cond in CONDITIONS[mode]:
+                _write(args, config, cases, split, cond, *scored[cond], extra.get(cond, {}))
     (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+
+
+def _write(args, config, cases, split, cond, preds, diag, extra):
+    """predictions.jsonl and metrics.json of one condition and split, and its W&B run."""
+    rows, result = metrics(cases, preds, diag)
+    folder = args.output / cond / split
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "predictions.jsonl").open("w", encoding="utf-8") as out:
+        for c, row in zip(cases, rows, strict=True):
+            out.write(json.dumps({**row, "prediction": preds.get(c["case_id"]),
+                                  "diagnostics": diag.get(c["case_id"])}, ensure_ascii=False) + "\n")
+    result = {"condition": cond, "split": split, "config": config, **result, **extra}
+    (folder / "metrics.json").write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"{cond}/{split}: joint {result['joint']['rate']:.3f}, JVA {result['jva']['rate']:.3f}, "
+          f"unparsed {result['unparsed']}, schema {result['schema_errors']}, execute {result['execute_errors']}",
+          flush=True)
+    run_id = f"jtd-{cond}-{split}-" + _sha(json.dumps({**config, "split": split, "condition": cond}, sort_keys=True))
+    with tracking(f"jtd/{cond}/{split}", folder, {**config, "split": split, "condition": cond},
+                  group=f"jtd-{args.model.split('/')[-1]}", job_type=cond, id=run_id, resume="allow") as wb:
+        if wb is not None:
+            wb.summary.update({"joint": result["joint"]["rate"], "jva": result["jva"]["rate"],
+                               "decision": result["decision_accuracy"]["rate"],
+                               **{f"level/{k}": v["rate"] for k, v in result["by_level"].items()},
+                               **{f"order/{k}": v["rate"] for k, v in result["by_order"].items()}})
 
 
 def parse(argv=None):
@@ -446,6 +719,8 @@ def parse(argv=None):
     parser.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
     parser.add_argument("--max-model-len", type=int, default=32768)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--reuse", type=Path, nargs="*", default=[],
+                        help="earlier run folders whose cached replies are reused (read-only)")
     parser.add_argument("--output", type=Path, required=True)
     return parser.parse_args(argv)
 
