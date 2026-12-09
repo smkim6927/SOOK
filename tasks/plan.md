@@ -2,6 +2,15 @@
 
 > 이 절이 현재 계획이다. 근거: 12/8 A100 smoke와 그 분석([experiments/ctd/smoke-gpu-1208.md](../experiments/ctd/smoke-gpu-1208.md)), 통합 개발 지시문(리뷰 P0–P3). 아래 "CTD — 12/8 주제 수정"과 그 이전 절은 기록이다.
 
+## 12/9 갱신 — 우선순위 1–4 구현(브랜치 `feature/priorities-1209`)과 확산 병행안
+- [x] P1 LLM 조항 전사: `guided`(문구집 대응표 + 예시), `staged`(조항만 다시 묻는 2단계), `<mode>_retry`(오류 메시지로 한 번 재질의), `--reuse`, 오류 보고 `evaluation/jtd_errors.py`. 기존 프롬프트·캐시 키 불변(테스트로 고정)
+- [x] P2 G3: `interaction_budget`(5종을 같은 매개변수 수로), `experiments/ctd/g3_budget.sh`(seed 911/777/42), `report --aggregate`(평균 ± 표준편차)
+- [x] P3 G2: `sook.ctd.probe_time`(날짜 회귀·순서·사건 대 시행일, 해시·순열·파싱 대조, test_ood_time 외삽)
+- [x] P4 G4: `calibration_targets`(version/decision/hybrid 분리), `evaluate run --recalibrate`, OOD 평균 ECE 표
+- [ ] A100: `sh experiments/ctd/run_1209.sh` (errors → llm → g3 → probe → recalibrate)
+- [ ] 결과로 main method 결정: TwinPO(32·33번 문서) 대 이산 확산 SlotDiff(`docs/34-diffusion-method.md`). SlotDiff는 관문 D0(raw view, oracle-reveal gain, SlotMDM 대 one-shot·위상 순서 AR)를 통과할 때만 main
+- 근거 보고서: `reports/SOOK 이산 확산 방법 설계.md`, `reports/SOOK 공개 시간 데이터 감사.md`(G1 조건부 통과: known-at·정정 전파·증명 감독은 공개 데이터에 없음)
+
 ## 상태
 - **G0 정확성 — 완료(이번 merge).** 미래 정보(가시 버전만으로 의존 계산, item 문장만 노출), 재개 시 고정 참조 보존, 유한 손실·gradient와 invalid 입력 집계, run 식별(설정·데이터·특징화·지표)과 encoder revision 고정. 감사 `sook.ctd.audit`, 테스트 `test_ctd_{leakage,resume,stability,identity}.py`. v2 결과는 수정 전후 비트 단위로 같다.
 - **A100 smoke 해석:** 26 step 예산을 잰 수치였다(해시 인코더로 재현). 1,800 step에서 full 표현은 unary도 IID 0.92, attention(1.05M 매개변수) 0.95, 고차 0.92이며 OOD ops·arity에서 고차가 가장 낮다. 시간 특징 없는 표현은 0.22–0.27. LLM 추출은 조항·lenity 전사가 병목이고 실행기는 정상이다.
