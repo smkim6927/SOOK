@@ -358,7 +358,54 @@
 | ⑤ 결합 오류 | Feng & Steinhardt(binding), MEME Cascade | binding error |
 | 유효 시간 × 기록 시간 | bitemporal 기억 저장소(시스템만) | bitemporal / point-in-time query |
 
+### 4.6b NeurIPS 2026 (2026-12-10 추가)
+
+> **출처.** NeurIPS 2026 이벤트 목록(`neurips.cc/Downloads/2026`, 이벤트 9,275개)을 10구간으로 나눠 키워드로 훑었다. 선별한 항목만 arXiv와 학회 페이지에서 확인했다. 목록의 뒤쪽 구간은 제목만 제공되어 포스터 URL이 없는 항목이 있다.
+
+**(A) 가장 큰 신규성 위협: as-of / 컷오프 추론이 이미 한 분야가 되었다**
+
+| 연구 | 학회 | 내용 | 확인 |
+|---|---|---|---|
+| **ExAnte** (Liu, Wei, Shi, Li, Zhang, Dhillon, Mei) | **EACL 2026 long, 1551–1571쪽** (Anthology 확인) | **ex-ante 추론 최초 벤치마크.** 엄격한 컷오프 $t_c$ 아래에서 모델이 미래 지식을 끌어 쓰는지(temporal leakage)를 잰다. 단일 사건 예측과 다중 사건 생성 두 과제 | 초록·Anthology |
+| **TCFT** (Ding, Wu, Luo, Liu, Yuan, Wang, USTC) | NeurIPS 2026 목록에 제목이 있다. arXiv 페이지에는 표기가 없고 NeurIPS 체크리스트만 있다 [미확인: 채택 여부] | ExAnte 위에서 **컷오프 준수를 학습**한다. 질의·컷오프·후보 답을 주고 컷오프 이후 누출을 비판(critique)하도록 SFT한다. QA 9,072건, Wiki 5,268건. Qwen2.5-7B 누출률 76.75 → 0.75. 코드 공개(github.com/oceanoceanna/TCFT_2026) | 원문 |
+| **PARALLELEVENTS + SYNAPSE** (Zheng, Shao, Ritter, Xu, Georgia Tech) | **NeurIPS 2026 main** (저자 페이지·arXiv 주석 확인) | 2035년까지의 **가상 미래 사건 궤적**을 시뮬레이션해 오염 없이 지식 갱신을 평가한다. SYNAPSE는 모델 생성 데이터 instruction tuning으로 새 지식을 넣고, QA 정확도 +14.23점 | 초록 |
+| **Scaling Point-in-Time Language Models** (Kelly, Malamud, Schwab, Xu) | **NeurIPS 2026** (저자 페이지 확인) | 1T 토큰을 연대순으로 걸러 4B 모델을 사전학습해 lookahead bias를 구조적으로 없앤다. 금융 backtest 용도. 모델과 코드 공개 | 초록 |
+
+**함의** [이론]
+- **36번 4.7에서 "공백"이라고 한 축의 절반이 이미 차 있다.** "컷오프 K 이전에 알 수 있던 것만으로 답하라"는 과제는 ExAnte가 정의하고 TCFT가 학습까지 했다.
+- 둘 다 **누출(leakage)만 재고, 영향받지 않는 결론의 보존은 재지 않는다.** TCFT 논문은 QA를 누출률로만 채점하고 과잉 수정 지표를 따로 보고하지 않는다. [문헌-원문]
+- 둘 다 **기록 시간 축과 소급 정정이 없다.** 컷오프는 실제 세계 사건 날짜 하나로 정해지고, 늦게 도착한 정정으로 유효 시간과 기록 시간이 갈라지는 상황이 없다.
+- 따라서 SOOK이 남길 수 있는 축은 **"정정이 닿는 결론만 고치고 나머지는 보존"의 쌍 감독**으로 더 좁아진다.
+- **투고 전략:** ExAnte를 문제 정의의 선행연구로 인용하고, TCFT를 외부 기준선으로 두어야 한다. 쓰지 않으면 리뷰어가 지적한다.
+
+**(B) 쓸 수 있는 자원과 반증 근거**
+
+| 연구 | 학회 | SOOK에 주는 것 | 확인 |
+|---|---|---|---|
+| **ALTER** (Zhou, Li) | NeurIPS 2026 poster/139265 | Allen 구간 대수로 만든 암묵적 시간 추론 2,500문항. **"모델이 서술 순서(narrative order) 지름길을 쓴다"**는 결과는 SOOK 명제 1의 외부 근거다. 복잡한 논리 상호작용이 병목이고 언어 이해는 아니라고 보고한다. 코드·데이터 공개 | 초록 |
+| **Detecting Outdated Knowledge in LLMs** (Elbadry 외, MBZUAI) | NeurIPS 2026 poster/149138 | 은닉 상태 선형 프로브가 지식 노후를 AUROC 0.80–0.93으로 탐지한다. 정확도·불확실성·일관성 기반 방법은 0.49–0.56으로 우연 수준이다. **드리프트 방향이 정확도·불확실성 방향과 거의 수직**이다. Wikidata 타임라인으로 라벨한 질의 3,511건. 코드 공개(github.com/mbzuai-nlp/geometry-of-staleness) | 초록 |
+| **Useful Memories Become Faulty When Continuously Updated by LLMs** (Zhang 외, UIUC) | NeurIPS 2026 목록 | 기억을 LLM이 계속 다시 쓰면 성능이 올라갔다 내려간다. 원본 궤적을 그대로 두는 episodic-only가 경쟁력 있다. **SOOK R4(순차 정정)의 에이전트 기억 판**이다. 코드·데이터 공개(github.com/DylanZSZ/Memory-Collapse-Eval) | 초록 |
+| **MEME** (poster/138915), **MINTEval** | NeurIPS 2026 | 이미 4.4에 있다. 학회가 NeurIPS 2026으로 확인되었다 | 목록 |
+| 기억 벤치마크 다수 | NeurIPS 2026 | EvoMemBench, GroupMemBench, MemArena, MEMAUDIT, MemContract, OmniMemBench, SMMBench, WorldMemArena 등 10개 이상. **에이전트 기억 평가가 포화 상태**다 | 목록 |
+| 지식 편집 다수 | NeurIPS 2026 | MetaKE, MuEdit, DynEdit, Golden Layers, Exposing the Illusion of Erasure, Capacity Allocation at the Source 등. 4.3의 CHRONOEXPERT와 같은 갈래 | 목록 |
+
+**(B2) 9절 실험 계획에 반영할 것** [권고]
+- **외부 기준선:** TCFT. ExAnte 데이터와 코드가 공개되어 있어, SOOK v3의 컷오프 쌍(T2)에 바로 붙일 수 있다.
+- **F0의 대조 조건:** ALTER의 "서술 순서 지름길"을 JTD 지름길 목록에 추가한다. 사건이 문서에 적힌 순서대로 답하는 기준선이다. v2 기준선에는 없다.
+- **F0d의 보강:** `geometry-of-staleness`의 선형 프로브를 JTD에 적용하면, "모델이 지름길을 쓴다"를 행동 일치가 아니라 표현 수준에서 확인할 수 있다. 다만 JTD는 문맥 추론이라 파라미터 노후와는 다른 설정이므로 그대로 옮길 수는 없다. [가설]
+- **R4 외부 비교:** `Memory-Collapse-Eval`은 순차 갱신에서 성능이 꺾이는 것을 이미 보였다. SOOK R4의 외부 근거로 인용하고, 같은 현상이 문서 기반 정정에서도 나는지 본다.
+
+**(C) 쓸 수 없는 것**
+- TimeWarp(poster/139159)는 웹 UI 변화에 대한 에이전트 강건성이다. 지식이 아니라 화면이 바뀐다. 무관하다. [문헌-초록]
+- 시계열 예측, test-time adaptation, 영상 시간 지역화(temporal grounding)는 이름만 겹친다.
+
+**(D) 테마 트랙에 대한 보강 근거**
+- "A Theory of Time-Sensitive Language Generation: Sparse Hallucination Beats Mode Collapse"(poster/154885)가 NeurIPS 2026에 있다. 제목만 확인했다. [미확인]
+- 시간 민감 생성과 mode collapse를 이론적으로 연결하는 연구가 이미 있다면, ACL 2027 테마(획일화)와 SOOK을 잇는 다리도 이 논문을 거쳐야 한다. 투고 전에 원문을 읽어야 한다.
+
 ### 4.7 남는 연구 공백 [문헌-초록 수준에서만 확인]
+
+> **2026-12-10 수정.** 4.6b의 ExAnte와 TCFT를 반영해 아래 공백을 좁혔다.
 아래 조건을 모두 갖춘 연구는 찾지 못했다.
 - "유효 시간 T 기준, 기록 시간 ≤ K인 기록만 사용"하는 질의에서
 - 늦게 도착한 소급 정정이 유효 시간과 기록 시간을 갈라놓는 상황을
@@ -366,12 +413,21 @@
 - 정정이 닿는 결론과 닿지 않는 결론을 **쌍으로 감독·평가**한 연구
 
 가장 가까운 연구는 다음과 같다.
-- Stale-Doc Poisoning: 시간 축 하나
-- ChronoScope: 파라미터 지식, 시간 축 하나
-- bitemporal 저장소: 검색만 평가
-- AGM-Bench: 시간이 없음
 
-이 공백이 SOOK이 방어할 수 있는 기여다. ChronoScope, DKI, Stale-Doc, AGM-Bench, Retraction은 원문으로 다시 확인해야 한다. 본문에 기록 시간 축이 숨어 있을 수 있다. [미확인]
+| 연구 | 가진 것 | 없는 것 |
+|---|---|---|
+| **ExAnte** (EACL 2026) | 엄격한 컷오프 아래의 질의, 누출 지표 | 기록 시간 축, 소급 정정, 보존·과잉 수정 지표, 쌍 감독 |
+| **TCFT** | 위와 같고 **학습 방법까지** 있다 | 같다. 과잉 수정 지표가 없다 [문헌-원문] |
+| PARALLELEVENTS (NeurIPS 2026) | 오염 없는 갱신 평가, 가상 미래 궤적 | 기록 시간, 정정, as-of 질의 |
+| Stale-Doc Poisoning | 날짜가 붙은 문서, 평가 날짜 변경 | 시간 축 하나 |
+| ChronoScope | present-day drift | 파라미터 지식, 시간 축 하나 |
+| CHRONOEXPERT | 덮어쓰기 붕괴와 과거 보존 | 파라미터 편집, 컷오프와 정정 없음 |
+| AGM-Bench, Retraction | 최소 변경 위반과 과잉 수정 | 시간이 없음 |
+| bitemporal 저장소 | 유효 시간 × 기록 시간 | 검색만 평가 |
+
+**즉 두 조각이 각각 존재하고, 합쳐진 적이 없다.** 한쪽은 컷오프 준수(ExAnte, TCFT)이고 다른 쪽은 최소 변경 보존(AGM-Bench, Retraction)이다. SOOK이 방어할 수 있는 기여는 **둘을 한 사례 안에서 쌍으로 감독·평가하는 것**이다.
+
+원문으로 다시 확인해야 할 것: ChronoScope, DKI, Stale-Doc, AGM-Bench, Retraction에 기록 시간 축이 숨어 있는지. 그리고 ExAnte 본문에 보존 지표가 있는지. [미확인]
 
 ---
 
@@ -615,6 +671,9 @@ TPOUR식 전개(목적 → 실패 → 이유 → 새 목적 → 유도 → 기�
 | C(상태 구성 감독) | F0c 결과가 "읽기 실패"이면 B′의 한 비교 조건으로 추가 | |
 | ACL 2027 테마 트랙 제출 | **No-Go**. 일반 트랙 권고 | 4.1 |
 | 실패 ①을 "최신값 쏠림"으로 주장 | **보류**. DKI의 반대 방향 결과와 맞춰 보기 전까지 | 4.3 |
+| 컷오프 준수(ex-ante)를 새 문제로 주장 | **No-Go**. ExAnte(EACL 2026)가 정의했고 TCFT가 학습까지 했다 | 4.6b |
+| "정정이 닿는 결론만 고치고 나머지는 보존"을 쌍으로 감독·평가 | **Go**. 두 갈래가 아직 합쳐지지 않았다 | 4.7 |
+| TCFT를 외부 기준선으로 포함 | **필수** | 4.6b |
 
 **처음 문제와 제안 방법의 연결은 지금 충분히 강하지 않다.**
 - 연결을 강하게 하는 것은 새 손실이 아니다. 두 가지가 필요하다.
@@ -647,9 +706,10 @@ TPOUR식 전개(목적 → 실패 → 이유 → 새 목적 → 유도 → 기�
 
 **Related Work**
 각 단락은 "무엇을 했나 → SOOK과 무엇이 다른가(유효 시간 × 기록 시간, 소급 정정, 쌍 감독)"로 끝낸다.
-- **Temporal reasoning and as-of QA:** SituatedQA, TimeQA, TempReason, TGQA/TG-LLM, Complex-TR, ChronoScope(present-day drift), Stale-Document Poisoning, FiscalQA.
-- **Temporal knowledge conflict and updating:** Wallat et al.(Findings ACL 2026), PTC, DKI(반대 방향 편향과의 관계를 명시), RAG or Learning?/Chronos, AToKe, CHRONOEXPERT·TRACE(파라미터 편집의 덮어쓰기와 보존), Dhingra et al.
-- **Belief revision and memory updating:** AGM-Bench, Retraction, Belief-R, Resist/Update/Reject, MemConflict, MINTEval, MEME, LongMemEval, MemoryAgentBench, bitemporal 기억 저장소.
+- **As-of and cutoff-constrained reasoning (가장 가까운 선행):** ExAnte, TCFT, Scaling Point-in-Time LMs. 여기서 SOOK의 차이(기록 시간 축, 소급 정정, 보존 지표)를 명시한다.
+- **Temporal reasoning and temporal QA:** SituatedQA, TimeQA, TempReason, TGQA/TG-LLM, Complex-TR, ALTER(서술 순서 지름길), ChronoScope(present-day drift), Stale-Document Poisoning, FiscalQA.
+- **Temporal knowledge conflict and updating:** Wallat et al.(Findings ACL 2026), PTC, DKI(반대 방향 편향과의 관계를 명시), RAG or Learning?/Chronos, AToKe, CHRONOEXPERT·TRACE(파라미터 편집의 덮어쓰기와 보존), PARALLELEVENTS, Detecting Outdated Knowledge, Dhingra et al.
+- **Belief revision and memory updating:** AGM-Bench, Retraction, Belief-R, Resist/Update/Reject, MemConflict, MINTEval, MEME, LongMemEval, MemoryAgentBench, Useful Memories Become Faulty(순차 갱신 저하), bitemporal 기억 저장소.
 - **Learning from counterfactual pairs:** CAD, contrast sets, gradient supervision, CLP, counterfactual invariance, Joshi & He, TODAY.
 - **Paired-context preference optimization:** DPO, IPO, **C²-DPO**, **SymMPO**, mDPO, ChartCF, SCOPE, JPO, RPO, Context-DPO.
 - **Temporal retrieval (차이점 서술용):** TPOUR, TEMPS.
@@ -689,6 +749,14 @@ TPOUR식 전개(목적 → 실패 → 이유 → 새 목적 → 유도 → 기�
 - Yin et al. *History Matters: Temporal Knowledge Editing in LLMs (AToKe).* arXiv 2312.05497. AAAI 2024. 이전 노트, 학회는 기억
 - Li, Jin, Song et al. *CHRONOEXPERT: A Temporal Mixture-of-Experts for Knowledge Editing in Large Language Models.* Findings of EMNLP 2026, pp. 38943–38959, 2026.findings-emnlp.1823. 원문(요약 도구 경유)
 - Liu, Xie, Wong. *TRACE: A Fine-Grained Benchmark for Temporal Reasoning and Chronological Knowledge Editing over LLMs.* Findings of EMNLP 2026, 2026.findings-emnlp.1045. 검색 결과
+- Liu, Wei, Shi, Li, Zhang, Dhillon, Mei. *ExAnte: A Benchmark for Ex-Ante Inference in Large Language Models.* EACL 2026 (Volume 1: Long Papers), pp. 1551–1571, 2026.eacl-long.72. arXiv 2505.19533. 초록 + Anthology
+- Ding, Wu, Luo, Liu, Yuan, Wang. *Teaching Large Language Models When Not to Know: Learning Temporal Critique for Ex-Ante Reasoning (TCFT).* arXiv 2605.14636. NeurIPS 2026 이벤트 목록에 제목이 있다. 채택 여부는 미확인. 코드 github.com/oceanoceanna/TCFT_2026. 원문
+- Zheng, Shao, Ritter, Xu. *Parallel Universes for Temporal Evaluation and Knowledge Updating in LLMs (PARALLELEVENTS, SYNAPSE).* NeurIPS 2026 main, arXiv 2609.00184. 초록
+- Kelly, Malamud, Schwab, Xu. *Scaling Point-in-Time Language Models.* NeurIPS 2026, arXiv 2607.11889, NBER WP 35247. 초록
+- Zhou, Li. *ALTER: An Allen's Algebra-Based Evaluation Framework for Temporal Reasoning of LLMs.* NeurIPS 2026, poster/139265. 초록
+- Elbadry, Heakl, Zhang, Bouch, Wang, Nakov, Xie. *Detecting Outdated Knowledge in Large Language Models.* NeurIPS 2026, poster/149138. 코드 github.com/mbzuai-nlp/geometry-of-staleness. 초록
+- Zhang, Lin, Wu, Sun, Li, Li, Peng. *Useful Memories Become Faulty When Continuously Updated by LLMs.* NeurIPS 2026 목록, arXiv 2605.12978. 코드 github.com/DylanZSZ/Memory-Collapse-Eval. 초록
+- Ishmam, Marino. *TimeWarp: Evaluating Web Agents by Revisiting the Past.* NeurIPS 2026, poster/139159, arXiv 2603.04949. SOOK과 무관(웹 UI 변화). 초록
 - Dhingra et al. *Time-Aware Language Models as Temporal Knowledge Bases.* TACL 2022. 기억
 - Cohen et al. *Evaluating the Ripple Effects of Knowledge Editing.* TACL 2024. 기억
 - Xiong, Payani, Kompella, Fekri. *Large Language Models Can Learn Temporal Reasoning (TG-LLM).* ACL 2024. 이전 노트
