@@ -86,7 +86,7 @@ def materialize(name, spec, item):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="+", choices=LOCK["datasets"],
-                        default=list(LOCK["datasets"]), help="default: all six released datasets")
+                        default=list(LOCK["datasets"]), help="default: every dataset in the lock")
     parser.add_argument("--with-references", action="store_true",
                         help="also clone the evaluation, baseline and research code from the outline")
     args = parser.parse_args()

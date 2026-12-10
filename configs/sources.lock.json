@@ -64,6 +64,21 @@
       "url": "https://github.com/legalize-kr/legalize-kr.git",
       "revision": "69d0128a1c384d355da8b3e84b4594b0be1b9528",
       "role": "data"
+    },
+    "tcft": {
+      "url": "https://github.com/oceanoceanna/TCFT_2026.git",
+      "revision": "ff946eca9dd7406eac938a2fbeeb0d1069e60559",
+      "role": "data"
+    },
+    "belief_r": {
+      "url": "https://github.com/HLTCHKUST/belief-revision.git",
+      "revision": "e9cec77b14e7deea9d26b3b04c41fc08ab2094e3",
+      "role": "data"
+    },
+    "alter": {
+      "url": "https://github.com/MorganLFXx/Evaluation-Framework-based-Allen-Algebra.git",
+      "revision": "d165150817b8fc968596337bcd82d34f5cced7ac",
+      "role": "data"
     }
   },
   "datasets": {
@@ -210,6 +225,57 @@
           "name": "scored209_qids.txt",
           "bytes": 4895,
           "sha256": "59a719dd5684173666b9619536b38bc29fac5f36c1e9fe4221c6d1d740b46c7d"
+        }
+      ]
+    },
+    "exante": {
+      "repo": "tcft",
+      "files": [
+        {
+          "source": "qa/data/test.jsonl",
+          "name": "qa_test.jsonl",
+          "bytes": 883039,
+          "sha256": "3249d1ac6de9292e30b360aa2a23ef4f7379e0e2412e15fdb170f332a214f76c"
+        },
+        {
+          "source": "qa/data/valid.jsonl",
+          "name": "qa_valid.jsonl",
+          "bytes": 882535,
+          "sha256": "ab464f9876c1a4066aeb34f30c2103175a2b297390c82f67e4b688a820d57d18"
+        }
+      ]
+    },
+    "beliefr": {
+      "repo": "belief_r",
+      "files": [
+        {
+          "source": "dataset/belief_r/basic_time_t.csv",
+          "name": "basic_time_t.csv",
+          "bytes": 1049845,
+          "sha256": "f7fb76746c7351b5920d8f4aa0d72ac2b1993634ea18771b607fc55dfe29169f"
+        },
+        {
+          "source": "dataset/belief_r/queries_time_t1.csv",
+          "name": "queries_time_t1.csv",
+          "bytes": 1151805,
+          "sha256": "c2746d8542fccdb0cd3e8f35c5b904b3c104e4c7f8c3c79cc14483b6bec52c2d"
+        }
+      ]
+    },
+    "alter": {
+      "repo": "alter",
+      "files": [
+        {
+          "source": "datasets/final_single.json",
+          "name": "final_single.json",
+          "bytes": 25653274,
+          "sha256": "d9430ec46878a55b300f16d71fadc5ee9dcebdc5acfcb4289966bffbea113118"
+        },
+        {
+          "source": "datasets/final_conflict.json",
+          "name": "final_conflict.json",
+          "bytes": 25693433,
+          "sha256": "32a7df2637d378f6c6978bcf53777d5410c241e2508a287b8bae9126e1551817"
         }
       ]
     }

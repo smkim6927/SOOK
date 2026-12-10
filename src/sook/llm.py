@@ -63,10 +63,13 @@ class Embedder:
 
 
 class Generator:
+    """`adapter`: a PEFT LoRA folder applied on top of `model` (vLLM LoRARequest, or PeftModel on HF)."""
+
     def __init__(self, model, revision=None, backend="auto", max_model_len=32768, device=None,
-                 batch_tokens=65536, batch_size=16, seed=0):
+                 batch_tokens=65536, batch_size=16, seed=0, adapter=None, max_lora_rank=64):
         self.name, self.revision, self.max_model_len = model, revision, max_model_len
         self.batch_tokens, self.batch_size, self.truncated = batch_tokens, batch_size, 0
+        self.adapter, self.lora = (str(adapter) if adapter else None), None
         if backend == "auto":
             try:
                 from vllm import LLM  # noqa: F401  (importing the package alone can succeed and LLM fail)
@@ -77,9 +80,13 @@ class Generator:
         self.backend = backend
         if backend == "vllm":
             from vllm import LLM
+            lora = {"enable_lora": True, "max_lora_rank": max_lora_rank} if self.adapter else {}
             self.llm = LLM(model=model, revision=revision, max_model_len=max_model_len,
-                           gpu_memory_utilization=0.88, enable_prefix_caching=True, seed=seed)
+                           gpu_memory_utilization=0.88, enable_prefix_caching=True, seed=seed, **lora)
             self.tokenizer = self.llm.get_tokenizer()
+            if self.adapter:
+                from vllm.lora.request import LoRARequest
+                self.lora = LoRARequest("adapter", 1, self.adapter)
         else:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -91,6 +98,9 @@ class Generator:
                 raise RuntimeError(f"torch {torch.__version__} (CUDA build {torch.version.cuda}) sees no GPU; "
                                    "check the driver against the CUDA build, or pass device='cpu' on purpose")
             self.model = AutoModelForCausalLM.from_pretrained(model, revision=revision, dtype=torch.bfloat16)
+            if self.adapter:
+                from peft import PeftModel
+                self.model = PeftModel.from_pretrained(self.model, self.adapter)
             self.model.to(device or "cuda").eval()
         self.commit = commit(model, revision)
 
@@ -117,7 +127,8 @@ class Generator:
         from vllm import SamplingParams
         params, replies = SamplingParams(temperature=0, max_tokens=max_new_tokens), []
         for start in range(0, len(texts), chunk):  # chunks only so that progress shows; vLLM batches inside
-            outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False)
+            outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False,
+                                     **({"lora_request": self.lora} if self.lora else {}))
             replies += [THINK.sub("", o.outputs[0].text).strip() for o in outs]
             if bar is not None:
                 bar.update(len(outs))

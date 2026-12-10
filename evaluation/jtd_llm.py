@@ -19,6 +19,9 @@ Modes (one generation per case and mode):
            (release v2 text only): conditions `guided`, `guided_retry` and `guided_oracle_clause`
   staged   extract, then a second pass that copies only the override and clause lines for the rule and
            version ids of the first pass, merged into it (release v2 text only): `staged`, `staged_retry`
+  solve    oracle reading: the instructions and the gold structured view (schema_view of the case input)
+           instead of the text, answered directly like `direct`; `solve_cot` reasons first. Compared
+           with direct and cot it separates reading the case from reasoning over it (RQ2). Diagnostic.
   `<mode>_retry`: a transcription that has no JSON object, does not fit the schema or cannot be
   executed is asked for once more with the previous answer and the error message (the transcription
   prompt of the mode: guided for guided, extract for staged); every other case keeps its first answer.
@@ -104,8 +107,27 @@ MORE_TOKENS = {"guided": 4096, "clauses": 2048, "retry": 4096}
 CONDITIONS = {"direct": ("direct",), "cot": ("cot",),
               "extract": ("extract", "extract_oracle_anchor", "extract_oracle_clause"),
               "guided": ("guided", "guided_retry", "guided_oracle_clause"),
-              "staged": ("staged", "staged_retry")}
+              "staged": ("staged", "staged_retry"), "solve": ("solve",), "solve_cot": ("solve_cot",)}
 TRANSCRIBED = ("extract", "guided", "staged")  # modes whose reply is a transcription the resolver executes
+# Oracle reading (RQ2): the model answers from the gold structured view instead of the text, so only the
+# reasoning is left to it. Kept out of WORDS and MORE_TOKENS so the guided/staged cache keys stay valid.
+SOLVE_TOKENS = {"solve": 1024, "solve_cot": 4096}
+SOLVE = {
+    "en": ('The case file is given below as a JSON object instead of text (a perfect transcription). '
+           'facts: the attributes ("requested_amount" is the base quantity); events: date (null if not given) and '
+           'recorded (the day it was logged); rules: kind threshold = condition rule on the attribute named in "fact", '
+           'rate = multiplier, cap = upper bound, clawback = deduction rule; anchor = the anchor event; lenity = the '
+           'override with its named event; versions: effective, promulgated (the day issued), value, clause '
+           '(transitional = date clause over the listed events with operator op, "all" when absent; exemption = '
+           'condition clause naming a rule); corrections: recorded, target, field, value; question: cutoff (null: use '
+           'all records), the rules and outcomes to report and the corrections to list.'),
+    "ko": ('사건 기록이 글 대신 아래 JSON으로 주어진다(완전한 전사). facts: 속성("requested_amount"는 기준량), events: date(없으면 '
+           'null)와 recorded(기록일), rules: kind threshold = "fact"의 속성에 대한 조건 규칙, rate = 배율, cap = 상한, '
+           'clawback = 공제율 규칙, anchor = 기준 사건, lenity = 지정 사건이 있는 우선 규칙, versions: effective(시행일), '
+           'promulgated(공포일), value, clause(transitional = 나열 사건에 대한 날짜 조항, 연산자 op, 없으면 "all"; exemption = '
+           '규칙을 지정한 조건 조항), corrections: recorded, target, field, value, question: cutoff(null이면 모든 기록), '
+           '보고할 규칙과 결과, 나열할 정정.'),
+}
 KINDS = {"threshold": "gate", "rate": "rate", "cap": "cap", "clawback": "penalty"}
 FIELDS = {"date": "date", "effective": "effective_from", "value": "value"}
 EXAMPLE = {  # a hand-made case for the worked example of the guided prompt (not from any split)
@@ -563,6 +585,9 @@ def prompt(case, mode, lang, ids=None):
         return (EXTRACT_NEUTRAL if book == "neutral" else EXTRACT)[lang] + "\n\n" + text
     if mode == "guided":
         return guided_prompt(lang) + "\n\n" + text
+    if mode in SOLVE_TOKENS:
+        view = json.dumps(schema_view(case["input"], FACT_NAMES[lang, book]), ensure_ascii=False)
+        return instructions(lang, book) + "\n\n" + SOLVE[lang] + "\n" + view + (COT[lang] if mode == "solve_cot" else "")
     if mode == "clauses":
         return "\n".join([WORDS[lang]["clauses"], glossary(lang, clauses_only=True),
                           WORDS[lang]["ask"].format(ids=ids)]) + "\n\n" + text
@@ -588,6 +613,8 @@ def _key(config, args, split, mode):
     fields = {k: config[k] for k in ("model", "revision", "lang", "prompts")}
     if mode not in CONDITIONS or mode in ("guided", "staged"):
         fields["prompts_v2"] = config["prompts_v2"]
+    if mode in SOLVE_TOKENS:
+        fields["prompts_v3"] = config["prompts_v3"]
     return _sha(json.dumps(fields | {"split": split, "mode": mode, "max_model_len": args.max_model_len}, sort_keys=True))
 
 
@@ -624,7 +651,8 @@ def _first(args, config, cases, split, mode, generate):
         prompts = {c["case_id"]: prompt(c, mode, lang) for c in cases}
         key = _key(config, args, split, mode)
         keys = {cid: key if mode in TOKENS else _sha(key + p) for cid, p in prompts.items()}
-        return _replies(args, mode, split, prompts, keys, TOKENS.get(mode) or MORE_TOKENS[mode], generate)
+        budget = TOKENS.get(mode) or MORE_TOKENS.get(mode) or SOLVE_TOKENS[mode]
+        return _replies(args, mode, split, prompts, keys, budget, generate)
     first = _first(args, config, cases, split, "extract", generate)
     ids = {c["case_id"]: clause_ids(last_json(first[c["case_id"]])) for c in cases}
     prompts = {c["case_id"]: prompt(c, "clauses", lang, ids[c["case_id"]]) for c in cases if ids[c["case_id"]]}
@@ -663,6 +691,8 @@ def run(args, generate=None):
     if any(m in ("guided", "staged") for m in args.modes):  # only then, so the original runs keep their ids
         config["prompts_v2"] = _sha(json.dumps([guided_prompt(args.lang), glossary(args.lang, clauses_only=True),
                                                 WORDS[args.lang], MORE_TOKENS], ensure_ascii=False))
+    if any(m in SOLVE_TOKENS for m in args.modes):  # likewise: only runs with the oracle-reading modes get it
+        config["prompts_v3"] = _sha(json.dumps([SOLVE[args.lang], SOLVE_TOKENS], ensure_ascii=False))
     args.output.mkdir(parents=True, exist_ok=True)
     generate = _Lazy(args, config, generate)
     for split in args.splits:
