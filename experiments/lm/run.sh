@@ -1,0 +1,130 @@
+#!/bin/sh
+# Diagnose (RQ1/RQ2) and train-and-compare (RQ3) on one A100 40GB, stage by stage. Finished work is
+# skipped (each stage checks its own outputs), so the script can be re-run after a stop.
+#   STAGES="data diag factorial atoke" sh experiments/lm/run.sh        # inference only
+#   STAGES="train eval report" SEEDS="777" sh experiments/lm/run.sh    # one seed of the comparison
+# Two Python environments:
+#   PY_EVAL   vLLM + transformers (generation; default ./.venv-bench/bin/python)
+#   PY_TRAIN  torch + transformers 4.56 + peft 0.17 (training; default ./.venv-lm/bin/python):
+#             python -m venv .venv-lm && .venv-lm/bin/pip install -e ".[sft,tracking]"
+# Stages
+#   data       build data/processed/jtd-factorial and data/processed/lm (CPU, about a minute)
+#   diag       ExAnte, Belief-R (direct, cot), ALTER (hints, explicit, shuffled) with the base model
+#   factorial  base model on the factorial and v2 test splits: direct, solve (oracle reading), then cot,
+#              solve_cot; the 2x2 analysis table
+#   atoke      AToKe recency/staleness pairs from the archived bench run (CPU)
+#   train      per seed: stage 1 cad (rank R_PLAIN), cad (rank R_HEAD, for SIR), sft0; stage 2 from them
+#   eval       every finished adapter and the base model on the twelve lm splits
+#   report     experiments/lm/results-<model>.md
+set -eu
+cd "$(dirname "$0")/../.."
+PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
+PY_TRAIN=${PY_TRAIN:-./.venv-lm/bin/python}
+export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export WANDB_PROJECT=${WANDB_PROJECT:-SOOK} WANDB_CONSOLE=${WANDB_CONSOLE:-off}
+MODEL=${MODEL:-Qwen/Qwen3-8B}
+tag=$(basename "$MODEL")
+runs=${RUN_DIR:-experiments/runs}
+lm=$runs/lm-$tag
+SEEDS=${SEEDS:-"777 911"}
+R_HEAD=${R_HEAD:-16}
+MAX_PAIRS=${MAX_PAIRS:-1600}
+# main comparison first, then ablations, then GRPO (slowest per step)
+PLAIN=${PLAIN:-"cad+ dpo twinpo twinipo sir-head grpo"}
+HEADED=${HEADED:-"sir sir-text sir-pres sir-rev"}
+GRPO_STEPS=${GRPO_STEPS:-100}
+mkdir -p "$runs" "$lm"
+
+need() { [ -x "$1" ] || { echo "no python at $1 (set $2)"; exit 1; }; }
+
+for stage in ${STAGES:-data diag factorial atoke train eval report}; do
+    echo "== $(date +%H:%M) $stage"
+    case $stage in
+    data)
+        need "$PY_EVAL" PY_EVAL
+        [ -s data/processed/jtd-factorial/manifest.json ] || "$PY_EVAL" scripts/build_jtd_factorial.py
+        [ -s data/processed/lm/manifest.json ] || "$PY_EVAL" -m sook.lm.data
+        ;;
+    diag)
+        need "$PY_EVAL" PY_EVAL
+        "$PY_EVAL" scripts/fetch_external.py --datasets exante beliefr alter
+        "$PY_EVAL" -m evaluation.diagnose --model "$MODEL" --output "$runs/diag-$tag" \
+            --conditions exante:qa beliefr:direct beliefr:cot alter:hints alter:explicit alter:shuffled
+        ;;
+    factorial)
+        need "$PY_EVAL" PY_EVAL
+        fsplits="test test_ood_depth test_ood_ops test_ood_roles test_ood_time test_ood_arity"
+        vsplits="test_iid test_ood_ops test_ood_depth test_ood_roles test_ood_time test_ood_arity"
+        for modes in "direct solve" "cot solve_cot"; do
+            # shellcheck disable=SC2086
+            "$PY_EVAL" -m evaluation.jtd_llm --data data/processed/jtd-factorial --splits $fsplits --modes $modes \
+                --model "$MODEL" --output "$runs/jtdf-$tag"
+            # shellcheck disable=SC2086
+            "$PY_EVAL" -m evaluation.jtd_llm --data data/processed/jtd-v2 --splits $vsplits --modes $modes \
+                --model "$MODEL" --reuse "$runs/jtd-llm-p1" --output "$runs/jtd-solve-$tag"
+        done
+        "$PY_EVAL" -m evaluation.factorial "$runs/jtdf-$tag" --data data/processed/jtd-factorial \
+            --json "$runs/jtdf-$tag/factorial.json" | tee "$runs/jtdf-$tag/factorial.md"
+        ;;
+    atoke)
+        need "$PY_EVAL" PY_EVAL
+        bench=$(ls -d "$runs"/bench/Qwen3-8B 2>/dev/null | head -1)
+        [ -n "$bench" ] && "$PY_EVAL" -m evaluation.atoke_pairs "$bench" | tee "$runs/atoke-pairs-$tag.md" \
+            || echo "no archived bench run under $runs/bench (skipped)"
+        ;;
+    train)
+        need "$PY_TRAIN" PY_TRAIN
+        r_plain=$("$PY_TRAIN" -m sook.lm.train --model "$MODEL" --match-rank "$R_HEAD" | "$PY_TRAIN" -c "import json,sys; print(json.load(sys.stdin)['matched_rank'])")
+        echo "LoRA rank: $R_HEAD + impact head (SIR) vs $r_plain (every other condition)"
+        for seed in $SEEDS; do
+            for spec in "cad $r_plain" "cad $R_HEAD" "sft0 $r_plain"; do
+                set -- $spec
+                out="$lm/$1-r$2-s$seed"
+                [ -e "$out/done" ] && continue
+                "$PY_TRAIN" -m sook.lm.train --condition "$1" --rank "$2" --seed "$seed" --model "$MODEL" --output "$out" \
+                    2>&1 | tee -a "$out.log"
+                [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
+            done
+            for cond in $PLAIN $HEADED; do
+                case " $HEADED " in *" $cond "*) init="$lm/cad-r$R_HEAD-s$seed" ;; *) init="$lm/cad-r$r_plain-s$seed" ;; esac
+                out="$lm/$cond-s$seed"
+                [ -e "$out/done" ] && continue
+                extra="--max-pairs $MAX_PAIRS --lr 2e-5 --accumulate 8"
+                [ "$cond" = grpo ] && extra="--max-steps $GRPO_STEPS --lr 1e-5 --accumulate 8"
+                # shellcheck disable=SC2086
+                "$PY_TRAIN" -m sook.lm.train --condition "$cond" --seed "$seed" --model "$MODEL" --init "$init" \
+                    --output "$out" $extra 2>&1 | tee -a "$out.log"
+                [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
+            done
+        done
+        ;;
+    eval)
+        need "$PY_EVAL" PY_EVAL
+        [ -s "$lm/eval/base/summary.json" ] || "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --output "$lm/eval/base"
+        for run in "$lm"/*-s*; do
+            [ -e "$run/done" ] || continue
+            name=$(basename "$run")
+            [ -s "$lm/eval/$name/summary.json" ] && continue
+            "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name"
+        done
+        ;;
+    report)
+        need "$PY_EVAL" PY_EVAL
+        out=experiments/lm/results-$tag.md
+        {
+            echo "# SOOK LM results ($MODEL)"
+            echo
+            echo "## Trained conditions (lm splits, greedy)"
+            "$PY_EVAL" -m sook.lm.evaluate --report "$lm"/eval/*
+            echo
+            [ -d "$runs/diag-$tag" ] && "$PY_EVAL" -m evaluation.diagnose --report "$runs/diag-$tag"
+            echo
+            [ -s "$runs/jtdf-$tag/factorial.md" ] && { echo "## 2x2 factorial, base model"; cat "$runs/jtdf-$tag/factorial.md"; }
+            echo
+            [ -s "$runs/atoke-pairs-$tag.md" ] && { echo "## AToKe pairs"; cat "$runs/atoke-pairs-$tag.md"; }
+        } > "$out"
+        echo "wrote $out (aggregates only; commit it, keep predictions private)"
+        ;;
+    *) echo "unknown stage $stage"; exit 1 ;;
+    esac
+done

@@ -23,5 +23,5 @@ sook-ctd-train = "sook.ctd.train:main"
 sook-ctd-probe = "sook.ctd.probe:main"
 
 [tool.setuptools]
-packages = ["sook", "sook.ctd", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.joint_dependency", "benchmarks.kr_law", "benchmarks.timelinegen", "evaluation", "evaluation.overnight"]
+packages = ["sook", "sook.ctd", "sook.lm", "baselines", "benchmarks", "benchmarks.adapters", "benchmarks.joint_dependency", "benchmarks.kr_law", "benchmarks.timelinegen", "evaluation", "evaluation.overnight"]
 package-dir = {sook = "src/sook"}
