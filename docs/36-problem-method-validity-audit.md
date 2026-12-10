@@ -26,6 +26,7 @@
      - "Knowledge collapse"는 이미 다양성 감소를 뜻한다. Peterson 2024, Wright et al., ACL 2027 테마 제목이 모두 그 뜻으로 쓴다.
      - PTC는 "지식은 있는데 답이 틀린다"를 보였다.
      - DKI는 문맥 안 다중 갱신에서 **가장 이른 값**을 선호한다고 보고했다. 최신값 쏠림과 반대 방향이다.
+     - 반대로 파라미터 편집에서는 최신 편집이 과거 값을 덮어쓰는 현상이 확인되어 있다(CHRONOEXPERT, Findings EMNLP 2026). 즉 "collapse"는 **파라미터 설정에서만** 근거가 있고, 그 설정은 CHRONOEXPERT가 이미 방법까지 내놓았다.
    - 따라서 문제는 "bitemporal 믿음 수정(as-of belief revision)"으로 좁혀 다시 정의하는 편이 정확하다. 2절과 4절에서 다룬다.
 2. **C1("LLM의 실패는 계산이 아니라 읽기·연결에서 난다")은 지금 근거로 주장할 수 없다.** [반증]
    - 세 수치(0.05, 0.40, 0.975)는 같은 40건에서 나와서 서로 짝지어 비교할 수 있다. [측정]
@@ -172,6 +173,7 @@
   - "Selective forgetting": MemoryAgentBench의 역량 이름 [기억]
   - "Historical knowledge preservation": AToKe의 핵심 목표 [이전 노트]
   - "Time-conditioned" 지식: Dhingra et al. 2022 [기억]
+  - 덮어쓰기 붕괴, 과거 보존, 시점별 활성화의 세 개념이 파라미터 편집에서 하나의 방법으로 묶여 있다. CHRONOEXPERT(Findings EMNLP 2026)의 CTI 진단과 시간 조각별 전문가 라우팅이다. [문헌-원문]
   - 정확히 일치하는 "reversible memory suppression"은 찾지 못했다. 다만 전용 검색은 하지 않았다. [미확인]
   - 따라서 처음 개념은 **용어가 아니라 E2·E3·E4형 질의 쌍이라는 측정 설계로** 살려야 한다.
 
@@ -258,7 +260,22 @@
 | Dhingra et al., TempLAMA | TACL 2022 | 시간 조건부 지식. "Time-conditioned activation"이 새 개념이 아님 | 파라미터 | 높음(처음 framing) | 기억 |
 | RippleEdits (Cohen et al.) | TACL 2024 | 과잉 수정 = locality 실패, 전파 누락 = ripple 실패라는 용어 | 편집 | 용어 | 기억 |
 
-**CHRONOEXPERT는 찾지 못했다.** [미확인] 이전 문서에 적힌 이 이름은 Chronos(RAG or Learning?)나 ChroKnowledge(arXiv 2410.09870)를 잘못 적은 것일 수 있다. 출처를 확인하기 전에는 인용하지 않는다.
+**CHRONOEXPERT** [문헌-원문: Anthology PDF를 요약 도구로 읽음, 2026-12-10 사용자 제공 링크]
+- **서지:** Li, Jin, Song 외. *CHRONOEXPERT: A Temporal Mixture-of-Experts for Knowledge Editing in Large Language Models.* Findings of EMNLP 2026, 38943–38959쪽, Anthology 2026.findings-emnlp.1823.
+- **문제:**
+  - 같은 주어–관계에 편집을 차례로 하면, 아직 유효한 과거 값을 최신 편집이 덮어쓴다(§4.2).
+  - 이 현상을 **catastrophic temporal interference(CTI)**라 부르고, 모든 편집기가 시간 구조 질의에서 "collapse"한다고 보고한다.
+  - 원인 진단: 시간 조각들의 주어 토큰 키가 거의 평행하다(Temporal Key Collinearity). LLaMA-2-7B 13층에서 같은 체인 안의 코사인 평균이 0.9895다. 식 2–3으로 설명한다.
+- **방법:**
+  - 기반 모델을 고정하고, 시간 조각마다 LoRA 전문가 하나를 둔다. 라우터가 질의를 한 조각으로 **강하게 라우팅**한다(식 4–5).
+  - 학습은 엔티티·시간 양방향 CE와 locality KL이다(식 6). 선호 최적화는 쓰지 않는다.
+- **결과(표 3):** TKE-Bench-1K(AToKe-ME 기반, 체인 1,000개, 질문 21,856개)에서 Overall 87.35 / 85.69 / 89.50(GPT-J / LLaMA-2 / LLaMA-3.1)이다. AlphaEdit+METO는 26.39 / 32.67 / 24.16이다.
+- **SOOK과의 관계** [이론]:
+  - 처음 SOOK의 **파라미터 기억 framing과 가장 직접 겹친다.** "최신 편집이 과거 유효값을 덮어씀"은 Temporal State Collapse이고, "과거 조각에 계속 접근 가능"은 Historical Knowledge Preservation이며, "질의 시점에 맞는 전문가 라우팅"은 Time-conditioned Memory Activation이다.
+  - 그래서 처음 RMS 파라미터 팔을 되살린다면 이 논문이 **가장 강한 기준선이자 위협**이다.
+  - 지금의 문맥 내 bitemporal framing과는 다르다. 기록 시간 컷오프와 소급 정정이 없고, 정정이 닿지 않는 결론의 보존(NSR)도 재지 않는다. 이 framing에 대한 위협은 낮다.
+  - **실패 ①의 방향**에 대해서도 정리가 된다. 최신값 덮어쓰기는 **파라미터 편집**에서는 확인된 현상이다(CHRONOEXPERT, AToKe). 그러나 **문맥 안**에서는 DKI가 반대 방향을 보고했다. "collapse"라는 말은 파라미터 설정에만 근거가 있다.
+- 같은 갈래의 연구로 TRACE(Liu, Xie, Wong. Findings EMNLP 2026, 2026.findings-emnlp.1045)가 있다. 시간 추론과 연대기적 지식 편집을 함께 보는 벤치마크다. [문헌-검색 결과만]
 
 ### 4.4 축 3 — 믿음 수정과 기억 갱신
 
@@ -300,7 +317,7 @@
 
 | SOOK 실패 | 가장 가까운 선행 | 쓸 용어 |
 |---|---|---|
-| ① 최신값 쏠림 | ChronoScope(같은 방향, 파라미터). **DKI는 문맥 안에서 반대 방향** | present-day drift / recency bias |
+| ① 최신값 쏠림 | ChronoScope(같은 방향, 파라미터), CHRONOEXPERT CTI(편집 덮어쓰기, 파라미터). **DKI는 문맥 안에서 반대 방향** | present-day drift / catastrophic temporal interference(편집) |
 | ② 기준 시점 무시 | ChronoScope, Stale-Doc Poisoning, FiscalQA | temporal misgrounding |
 | ③ 정정 무시 | Wallat et al., Stale-Doc, AGM-Bench belief inertia | under-revision / belief inertia |
 | ④ 과잉 수정 | AGM-Bench(Inclusion/Preservation 위반), Retraction 46.7%, RippleEdits locality | minimal-change violation / collateral revision |
@@ -597,7 +614,7 @@ TPOUR식 전개(목적 → 실패 → 이유 → 새 목적 → 유도 → 기�
 **Related Work**
 각 단락은 "무엇을 했나 → SOOK과 무엇이 다른가(유효 시간 × 기록 시간, 소급 정정, 쌍 감독)"로 끝낸다.
 - **Temporal reasoning and as-of QA:** SituatedQA, TimeQA, TempReason, TGQA/TG-LLM, Complex-TR, ChronoScope(present-day drift), Stale-Document Poisoning, FiscalQA.
-- **Temporal knowledge conflict and updating:** Wallat et al.(Findings ACL 2026), PTC, DKI(반대 방향 편향과의 관계를 명시), RAG or Learning?/Chronos, AToKe, Dhingra et al.
+- **Temporal knowledge conflict and updating:** Wallat et al.(Findings ACL 2026), PTC, DKI(반대 방향 편향과의 관계를 명시), RAG or Learning?/Chronos, AToKe, CHRONOEXPERT·TRACE(파라미터 편집의 덮어쓰기와 보존), Dhingra et al.
 - **Belief revision and memory updating:** AGM-Bench, Retraction, Belief-R, Resist/Update/Reject, MemConflict, MINTEval, MEME, LongMemEval, MemoryAgentBench, bitemporal 기억 저장소.
 - **Learning from counterfactual pairs:** CAD, contrast sets, gradient supervision, CLP, counterfactual invariance, Joshi & He, TODAY.
 - **Paired-context preference optimization:** DPO, IPO, **C²-DPO**, **SymMPO**, mDPO, ChartCF, SCOPE, JPO, RPO, Context-DPO.
@@ -636,6 +653,8 @@ TPOUR식 전개(목적 → 실패 → 이유 → 새 목적 → 유도 → 기�
 - Liu, Cao, Li. *RAG or Learning? LLM Adaptation under Continuous Knowledge Drift.* Findings of ACL 2026, 2026.findings-acl.546. 초록(Anthology)
 - van Adrichem et al. *Do Language Models Consistently Encode the Current Year?* arXiv 2608.15507, 2026. 초록
 - Yin et al. *History Matters: Temporal Knowledge Editing in LLMs (AToKe).* arXiv 2312.05497. AAAI 2024. 이전 노트, 학회는 기억
+- Li, Jin, Song et al. *CHRONOEXPERT: A Temporal Mixture-of-Experts for Knowledge Editing in Large Language Models.* Findings of EMNLP 2026, pp. 38943–38959, 2026.findings-emnlp.1823. 원문(요약 도구 경유)
+- Liu, Xie, Wong. *TRACE: A Fine-Grained Benchmark for Temporal Reasoning and Chronological Knowledge Editing over LLMs.* Findings of EMNLP 2026, 2026.findings-emnlp.1045. 검색 결과
 - Dhingra et al. *Time-Aware Language Models as Temporal Knowledge Bases.* TACL 2022. 기억
 - Cohen et al. *Evaluating the Ripple Effects of Knowledge Editing.* TACL 2024. 기억
 - Xiong, Payani, Kompella, Fekri. *Large Language Models Can Learn Temporal Reasoning (TG-LLM).* ACL 2024. 이전 노트
