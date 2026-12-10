@@ -222,3 +222,21 @@
 - `experiment/public-time-evidence`를 main에 따로 병합할지, narrate로 통합할지.
 - 실문장 세트를 바꿔 쓸 주체(LLM 또는 사람)와 검수 인원.
 - A100 사용 가능일(8B 판독기).
+
+## 12/10 저녁: 진단과 학습으로 전환 (사용자 결정)
+
+- 최초성은 주장하지 않는다. 추가 survey는 중단하고, Related Work를 쓸 때만 보완한다.
+- RQ는 세 개다. RQ1 수정과 보존의 구분, RQ2 실패 위치, RQ3 학습 메커니즘이다. 자체 데이터의 구조적 OOD는 필수이고, 외부 일반화는 선택이다.
+- 주 방법은 SIR(Selective Impact Revision)이다.
+  - 구성: 영향 집합 감독(텍스트 + 헤드) + 세계별 DPO(revise) + 지름길 음성 DPO(preserve)
+  - 모델: Qwen3-8B, seed 777·911
+  - 파라미터: 전 조건 LoRA, SIR은 r16 + 헤드, 비교군은 r17
+  - 비교군: sft0, cad, cad+, dpo, twinpo, twinipo, grpo
+  - ablation 4개
+- 설계: `docs/37-sir-method.md`. 실행: `experiments/lm/run.sh` (브랜치 `feature/diagnose-and-train`).
+- 진단: ExAnte, Belief-R(Retraction·AGM-Bench는 데이터 비공개라 대체), ALTER(hints, explicit, shuffled), AToKe 재분석, JTD solve(오라클 읽기), JTD 2×2(컷오프 × 정정).
+
+- [ ] A100: `.venv-lm` 생성 (`pip install -e ".[sft,tracking]"`)
+- [ ] `STAGES="data diag factorial atoke"`: 진단 결과
+- [ ] `STAGES="train eval report" SEEDS=777`: 주 비교, 이어서 seed 911
+- [ ] 결과로 37번 5절의 가설 판정, 논문 Method·Experiments 초안
