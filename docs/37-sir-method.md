@@ -123,7 +123,7 @@ $$\mathcal L_{SIR}=\mathcal L_{NLL}+\lambda_{rev}\mathcal L_{rev}+\lambda_{pres}
 - **같은 쌍과 같은 단계 수:** `MAX_PAIRS`, 1 epoch.
 - **처리 토큰 수:** SIR은 음성 때문에 시퀀스를 더 처리하므로, 처리한 토큰 수를 함께 보고한다.
 
-## 4. 비교 조건 (Qwen3-8B, seed 777·911)
+## 4. 비교 조건 (Qwen3-8B, 학습 seed 777, 주 비교는 seed 추가)
 
 | 조건 | 1단계 | 2단계 | 가르는 것 |
 |---|---|---|---|
@@ -148,7 +148,12 @@ $$\mathcal L_{SIR}=\mathcal L_{NLL}+\lambda_{rev}\mathcal L_{rev}+\lambda_{pres}
 | H5 | 학습 후 2×2 상호작용과 leaked가 줄어든다 | I, leaked (base 대 sir) | |
 | H6 | IID를 해치지 않는다 | v2 test_iid joint | cad 대비 1점 넘게 하락 |
 
-seed는 2개뿐이다(777, 911). 그래서 seed 간 차이보다 family bootstrap을 주 통계로 쓰고, 조건 간 비교에는 Holm 보정을 한다.
+**seed 계획 (12/11 결정).**
+- 전 조건을 학습 seed 777로 한 번 학습하고 greedy로 한 번 평가한다.
+- 평가 seed는 늘리지 않는다. greedy(temperature 0)라 seed를 바꿔도 출력이 같다. 테스트 표본 변동은 family bootstrap이 구간으로 낸다.
+- bootstrap은 학습 변동(LoRA 초기화, 데이터 순서)을 잡지 못한다. 그래서 주 비교(sir, dpo, 그리고 기준 cad)만 학습 seed 911을 추가하고, 여력이 있으면 세 번째 seed를 더한다. 추가 여부와 범위는 777 결과를 보고 정한다.
+- ablation 4개와 GRPO는 단일 학습 seed로 두고, 논문에 그렇게 명시한다.
+- 통계: 조건 간 비교는 family bootstrap과 Holm 보정을 쓴다. seed가 여럿인 주 비교는 seed별 결과를 함께 보고한다.
 
 ## 6. 실행 (A100 40GB 1장)
 
@@ -156,8 +161,8 @@ seed는 2개뿐이다(777, 911). 그래서 seed 간 차이보다 family bootstra
 git fetch && git checkout feature/diagnose-and-train
 sh scripts/setup_train_env.sh                                                 # 학습용: .venv-bench의 torch·transformers + peft·accelerate
 STAGES="data diag factorial atoke" sh experiments/lm/run.sh                  # 진단, 추론만
-STAGES="train eval report" SEEDS="777" sh experiments/lm/run.sh              # 비교 실험 seed 777
-STAGES="train eval report" SEEDS="911" sh experiments/lm/run.sh
+STAGES="train eval report" sh experiments/lm/run.sh                         # 전 조건, 학습 seed 777
+STAGES="train eval report" SEEDS=911 CONDS="sir dpo" SFT0=no sh experiments/lm/run.sh   # 주 비교 seed 추가 (777 결과 후)
 ```
 
 | 단계 | 예상 시간 [가설] |
@@ -168,10 +173,10 @@ STAGES="train eval report" SEEDS="911" sh experiments/lm/run.sh
 | reference (arm당 한 번) | 약 1시간 |
 | 2단계 (쌍 1,600개) | 조건당 약 2시간 × 10 |
 | 평가 (조건당 6,300 case) | 조건당 약 20분 |
-| 합계 | seed당 약 1.5일 |
+| 합계 | seed 777 전 조건 약 1.5일, 주 비교 seed 하나 추가에 약 10시간 (CAD 2개, reference 2개, 2단계 2개, 평가 4개) |
 
-- 시간이 모자라면 `PLAIN="cad+ dpo twinpo"`, `HEADED="sir sir-pres"`로 주 비교부터 돌린다.
-- 남은 GPU에 따라 ablation과 GRPO를 이어서 돌린다.
+- `CONDS` 순서대로 학습한다. 기본값은 주 비교(sir, dpo, cad+, twinpo), ablation, GRPO 순이다. 1단계 CAD는 `CONDS`가 시작점으로 쓰는 rank만 학습한다.
+- 중간에 멈춰도 다시 실행하면 끝난 조건(`done` 파일)은 건너뛴다.
 
 ## 7. 위험
 - **R1. 2×2의 컷오프 효과가 대부분 "날짜 미상 → insufficient"다.** 다양성이 낮다는 지적을 받을 수 있다. 대응: 늦게 공포된 버전이 가려지는 경우로 확장한다(후속).

@@ -2,7 +2,9 @@
 # Diagnose (RQ1/RQ2) and train-and-compare (RQ3) on one A100 40GB, stage by stage. Finished work is
 # skipped (each stage checks its own outputs), so the script can be re-run after a stop.
 #   STAGES="data diag factorial atoke" sh experiments/lm/run.sh        # inference only
-#   STAGES="train eval report" SEEDS="777" sh experiments/lm/run.sh    # one seed of the comparison
+#   STAGES="train eval report" sh experiments/lm/run.sh                # every condition, seed 777
+#   STAGES="train eval report" SEEDS=911 CONDS="sir dpo" SFT0=no sh experiments/lm/run.sh
+#                                                                       # main comparison, one more seed
 # Two Python environments:
 #   PY_EVAL   vLLM + transformers (generation; default ./.venv-bench/bin/python)
 #   PY_TRAIN  training (default ./.venv-lm/bin/python): the bench env's torch and transformers plus
@@ -13,7 +15,8 @@
 #   factorial  base model on the factorial and v2 test splits: direct, solve (oracle reading), then cot,
 #              solve_cot; the 2x2 analysis table
 #   atoke      AToKe recency/staleness pairs from the archived bench run (CPU)
-#   train      per seed: stage 1 cad (rank R_PLAIN), cad (rank R_HEAD, for SIR), sft0; stage 2 from them
+#   train      per seed: stage 1 cad at the ranks CONDS start from (R_HEAD for the conditions with the
+#              impact head, the matched rank for the rest) and sft0 (SFT0=no skips it); then CONDS in order
 #   eval       every finished adapter and the base model on the twelve lm splits
 #   report     experiments/lm/results-<model>.md
 set -eu
@@ -26,15 +29,16 @@ MODEL=${MODEL:-Qwen/Qwen3-8B}
 tag=$(basename "$MODEL")
 runs=${RUN_DIR:-experiments/runs}
 lm=$runs/lm-$tag
-SEEDS=${SEEDS:-"777 911"}
+SEEDS=${SEEDS:-777}
+SFT0=${SFT0:-yes}
 R_HEAD=${R_HEAD:-16}
 MAX_PAIRS=${MAX_PAIRS:-1600}
 # main comparison first, then ablations, then GRPO (slowest per step)
-PLAIN=${PLAIN:-"cad+ dpo twinpo twinipo sir-head grpo"}
-HEADED=${HEADED:-"sir sir-text sir-pres sir-rev"}
+CONDS=${CONDS:-"sir dpo cad+ twinpo sir-pres twinipo sir-head sir-text sir-rev grpo"}
 GRPO_STEPS=${GRPO_STEPS:-100}
 mkdir -p "$runs" "$lm"
 
+headed() { case "$1" in sir|sir-text|sir-pres|sir-rev) return 0 ;; *) return 1 ;; esac; }
 need() { [ -x "$1" ] || { echo "no python at $1 (set $2)"; exit 1; }; }
 
 for stage in ${STAGES:-data diag factorial atoke train eval report}; do
@@ -80,16 +84,22 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         r_plain=$("$PY_TRAIN" -m sook.lm.train --model "$MODEL" --match-rank "$R_HEAD" | "$PY_TRAIN" -c "import json,sys; print(json.load(sys.stdin)['matched_rank'])")
         echo "LoRA rank: $R_HEAD + impact head (SIR) vs $r_plain (every other condition)"
         for seed in $SEEDS; do
-            for spec in "cad $r_plain" "cad $R_HEAD" "sft0 $r_plain"; do
-                set -- $spec
-                out="$lm/$1-r$2-s$seed"
+            plain="" head=""
+            for cond in $CONDS; do
+                if headed "$cond"; then head="cad:$R_HEAD"; else plain="cad:$r_plain"; fi
+            done
+            specs="$plain $head"
+            [ "$SFT0" = yes ] && specs="$specs sft0:$r_plain"
+            for spec in $specs; do
+                name=${spec%%:*} rank=${spec#*:}
+                out="$lm/$name-r$rank-s$seed"
                 [ -e "$out/done" ] && continue
-                "$PY_TRAIN" -m sook.lm.train --condition "$1" --rank "$2" --seed "$seed" --model "$MODEL" --output "$out" \
+                "$PY_TRAIN" -m sook.lm.train --condition "$name" --rank "$rank" --seed "$seed" --model "$MODEL" --output "$out" \
                     2>&1 | tee -a "$out.log"
                 [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
             done
-            for cond in $PLAIN $HEADED; do
-                case " $HEADED " in *" $cond "*) init="$lm/cad-r$R_HEAD-s$seed" ;; *) init="$lm/cad-r$r_plain-s$seed" ;; esac
+            for cond in $CONDS; do
+                if headed "$cond"; then init="$lm/cad-r$R_HEAD-s$seed"; else init="$lm/cad-r$r_plain-s$seed"; fi
                 out="$lm/$cond-s$seed"
                 [ -e "$out/done" ] && continue
                 extra="--max-pairs $MAX_PAIRS --lr 2e-5 --accumulate 8"

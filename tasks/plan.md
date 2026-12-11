@@ -229,7 +229,7 @@
 - RQ는 세 개다. RQ1 수정과 보존의 구분, RQ2 실패 위치, RQ3 학습 메커니즘이다. 자체 데이터의 구조적 OOD는 필수이고, 외부 일반화는 선택이다.
 - 주 방법은 SIR(Selective Impact Revision)이다.
   - 구성: 영향 집합 감독(텍스트 + 헤드) + 세계별 DPO(revise) + 지름길 음성 DPO(preserve)
-  - 모델: Qwen3-8B, seed 777·911
+  - 모델: Qwen3-8B, 학습 seed 777(전 조건). 주 비교(sir, dpo, cad)만 seed 911 추가(12/11 결정)
   - 파라미터: 전 조건 LoRA, SIR은 r16 + 헤드, 비교군은 r17
   - 비교군: sft0, cad, cad+, dpo, twinpo, twinipo, grpo
   - ablation 4개
@@ -239,5 +239,6 @@
 - [x] `STAGES="data diag factorial atoke"`: 진단 결과 (12/11 W&B 확인)
 - [x] 12/11 첫 학습이 `import torch._dynamo`에서 실패. 원인: `.venv-lm`이 PyPI 최신 torch(2.15, CUDA 13.2)를 받음. 해결: `scripts/setup_train_env.sh`가 `.venv-bench`의 torch·transformers 위에 peft·accelerate만 얹어 `.venv-lm`을 다시 만든다. run.sh train 단계에 GPU·import 사전 점검 추가
 - [ ] A100: `sh scripts/setup_train_env.sh`
-- [ ] `STAGES="train eval report" SEEDS=777`: 주 비교, 이어서 seed 911
+- [ ] `STAGES="train eval report"`: 전 조건 seed 777
+- [ ] 777 결과를 보고 `SEEDS=911 CONDS="sir dpo" SFT0=no`
 - [ ] 결과로 37번 5절의 가설 판정, 논문 Method·Experiments 초안
