@@ -5,8 +5,8 @@
 #   STAGES="train eval report" SEEDS="777" sh experiments/lm/run.sh    # one seed of the comparison
 # Two Python environments:
 #   PY_EVAL   vLLM + transformers (generation; default ./.venv-bench/bin/python)
-#   PY_TRAIN  torch + transformers 4.56 + peft 0.17 (training; default ./.venv-lm/bin/python):
-#             python -m venv .venv-lm && .venv-lm/bin/pip install -e ".[sft,tracking]"
+#   PY_TRAIN  training (default ./.venv-lm/bin/python): the bench env's torch and transformers plus
+#             peft and accelerate, built by `sh scripts/setup_train_env.sh`
 # Stages
 #   data       build data/processed/jtd-factorial and data/processed/lm (CPU, about a minute)
 #   diag       ExAnte, Belief-R (direct, cot), ALTER (hints, explicit, shuffled) with the base model
@@ -74,6 +74,9 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         ;;
     train)
         need "$PY_TRAIN" PY_TRAIN
+        # fail here, not after the first model load, when the env cannot train on the GPU
+        "$PY_TRAIN" -c "import torch, torch._dynamo, peft; assert torch.cuda.is_available(), 'no GPU'" \
+            || { echo "PY_TRAIN cannot train here; rebuild it: sh scripts/setup_train_env.sh"; exit 1; }
         r_plain=$("$PY_TRAIN" -m sook.lm.train --model "$MODEL" --match-rank "$R_HEAD" | "$PY_TRAIN" -c "import json,sys; print(json.load(sys.stdin)['matched_rank'])")
         echo "LoRA rank: $R_HEAD + impact head (SIR) vs $r_plain (every other condition)"
         for seed in $SEEDS; do

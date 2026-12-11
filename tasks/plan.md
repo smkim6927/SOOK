@@ -236,7 +236,8 @@
 - 설계: `docs/37-sir-method.md`. 실행: `experiments/lm/run.sh` (브랜치 `feature/diagnose-and-train`).
 - 진단: ExAnte, Belief-R(Retraction·AGM-Bench는 데이터 비공개라 대체), ALTER(hints, explicit, shuffled), AToKe 재분석, JTD solve(오라클 읽기), JTD 2×2(컷오프 × 정정).
 
-- [ ] A100: `.venv-lm` 생성 (`pip install -e ".[sft,tracking]"`)
-- [ ] `STAGES="data diag factorial atoke"`: 진단 결과
+- [x] `STAGES="data diag factorial atoke"`: 진단 결과 (12/11 W&B 확인)
+- [x] 12/11 첫 학습이 `import torch._dynamo`에서 실패. 원인: `.venv-lm`이 PyPI 최신 torch(2.15, CUDA 13.2)를 받음. 해결: `scripts/setup_train_env.sh`가 `.venv-bench`의 torch·transformers 위에 peft·accelerate만 얹어 `.venv-lm`을 다시 만든다. run.sh train 단계에 GPU·import 사전 점검 추가
+- [ ] A100: `sh scripts/setup_train_env.sh`
 - [ ] `STAGES="train eval report" SEEDS=777`: 주 비교, 이어서 seed 911
 - [ ] 결과로 37번 5절의 가설 판정, 논문 Method·Experiments 초안

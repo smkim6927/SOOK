@@ -154,7 +154,7 @@ seed는 2개뿐이다(777, 911). 그래서 seed 간 차이보다 family bootstra
 
 ```sh
 git fetch && git checkout feature/diagnose-and-train
-python -m venv .venv-lm && .venv-lm/bin/pip install -e ".[sft,tracking]"     # 학습용 (transformers 4.56, peft 0.17)
+sh scripts/setup_train_env.sh                                                 # 학습용: .venv-bench의 torch·transformers + peft·accelerate
 STAGES="data diag factorial atoke" sh experiments/lm/run.sh                  # 진단, 추론만
 STAGES="train eval report" SEEDS="777" sh experiments/lm/run.sh              # 비교 실험 seed 777
 STAGES="train eval report" SEEDS="911" sh experiments/lm/run.sh
