@@ -177,4 +177,4 @@ STAGES="train eval report" SEEDS="911" sh experiments/lm/run.sh
 - **R1. 2×2의 컷오프 효과가 대부분 "날짜 미상 → insufficient"다.** 다양성이 낮다는 지적을 받을 수 있다. 대응: 늦게 공포된 버전이 가려지는 경우로 확장한다(후속).
 - **R2. SIR의 이득이 음성 시퀀스 처리량에서 올 수 있다.** 대응: 처리 토큰 수를 보고한다. 필요하면 dpo에 무작위 음성을 같은 수만큼 준 대조군을 추가한다.
 - **R3. 합성 데이터 과적합.** 대응: 구조적 OOD 5종을 필수로 보고한다. 공개 벤치마크(ExAnte, Belief-R, ALTER)는 학습 전후 비열화 확인에 쓴다.
-- **R4. vLLM의 LoRA(rank 16/17) 로딩과 transformers 5.x 환경의 PEFT 호환성은 A100에서 처음 확인한다.** CPU에서는 tiny Qwen3로 12개 조건의 학습과 재개를 모두 검증했다(`tests/test_lm.py`).
+- **R4. vLLM의 LoRA(rank 16/17) 로딩은 A100에서 처음 확인한다.** 학습 환경은 12/11부터 `.venv-bench`의 torch·transformers 5.19 위에 peft 0.22만 얹는다(`scripts/setup_train_env.sh`). CPU에서는 tiny Qwen3로 12개 조건의 학습과 재개를 transformers 4.56.2/peft 0.17.1과 5.19/0.22 양쪽에서 검증했다(`tests/test_lm.py`).
