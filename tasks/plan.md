@@ -239,6 +239,6 @@
 - [x] `STAGES="data diag factorial atoke"`: 진단 결과 (12/11 W&B 확인)
 - [x] 12/11 첫 학습이 `import torch._dynamo`에서 실패. 원인: `.venv-lm`이 PyPI 최신 torch(2.15, CUDA 13.2)를 받음. 해결: `scripts/setup_train_env.sh`가 `.venv-bench`의 torch·transformers 위에 peft·accelerate만 얹어 `.venv-lm`을 다시 만든다. run.sh train 단계에 GPU·import 사전 점검 추가
 - [ ] A100: `sh scripts/setup_train_env.sh`
-- [ ] `STAGES="train eval report"`: 전 조건 seed 777
+- [x] `STAGES="train eval report"`: 전 조건 seed 777 (12/13 완료). 결과와 가설 판정은 37번 8절: cad+가 최고, SIR은 시작점보다 낮음(H1·H2·H3 기각)
 - [ ] 777 결과를 보고 `SEEDS=911 CONDS="sir dpo" SFT0=no`
 - [ ] 결과로 37번 5절의 가설 판정, 논문 Method·Experiments 초안
