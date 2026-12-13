@@ -125,14 +125,7 @@ class Generator:
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar)
         from vllm import SamplingParams
-        params, replies = SamplingParams(temperature=0, max_tokens=max_new_tokens), []
-        for start in range(0, len(texts), chunk):  # chunks only so that progress shows; vLLM batches inside
-            outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False,
-                                     **({"lora_request": self.lora} if self.lora else {}))
-            replies += [THINK.sub("", o.outputs[0].text).strip() for o in outs]
-            if bar is not None:
-                bar.update(len(outs))
-        return replies
+        return [r[0] for r in self._vllm(texts, SamplingParams(temperature=0, max_tokens=max_new_tokens), bar, chunk)]
 
     def sample(self, prompts, max_new_tokens, n, temperature, seed=0, bar=None, chunk=256):
         """n sampled replies per prompt (a list of n texts each); vLLM seeds every request."""
@@ -140,8 +133,12 @@ class Generator:
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar, n=n, temperature=temperature)
         from vllm import SamplingParams
-        params, replies = SamplingParams(n=n, temperature=temperature, top_p=1.0, max_tokens=max_new_tokens,
-                                         seed=seed), []
+        params = SamplingParams(n=n, temperature=temperature, top_p=1.0, max_tokens=max_new_tokens, seed=seed)
+        return self._vllm(texts, params, bar, chunk)
+
+    def _vllm(self, texts, params, bar, chunk):
+        """All replies of every rendered prompt (chunks only so that progress shows; vLLM batches inside)."""
+        replies = []
         for start in range(0, len(texts), chunk):
             outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False,
                                      **({"lora_request": self.lora} if self.lora else {}))

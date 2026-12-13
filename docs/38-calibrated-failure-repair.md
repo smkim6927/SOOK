@@ -113,6 +113,7 @@ $$\Delta = \sum_{f\in F_\tau}(p_f - r_f) \;+\; \sum_{f\notin F_\tau} p_f\,b_f \;
 
 - 2단계 조건은 모두 MAX_PAIRS=1600, 누적 8(200 step), 학습률 2e-5로 cad+와 같다. 수리 시퀀스만큼 처리 토큰이 늘어나므로 함께 보고한다.
 - 벌점·자기 초안 ablation은 RL 비용을 아끼려고 2단계(cfr-sup) 수준에서 돌린다.
+- **짝지은 ablation (12/13 리뷰 반영):** 2단계 CFR 조건은 같은 난수 흐름을 쓴다. 그래서 쌍 순서가 같고, 설정이 같은 범위에서는 손상된 초안과 표시도 같다. 단, 12/13에 시작한 seed 777 실행은 이 수정 전 코드라 조건마다 흐름이 다르다. seed 911부터 짝지어진다.
 
 ## 5. 가설과 기각 조건 [가설]
 
@@ -123,7 +124,7 @@ $$\Delta = \sum_{f\in F_\tau}(p_f - r_f) \;+\; \sum_{f\notin F_\tau} p_f\,b_f \;
 | H9 | 3.1의 조건이 성립한다 | r − p, b, s | r ≤ p, 또는 b가 cad+의 NSR 수준 |
 | H10 | 벌점이 확신 오류를 줄인다 | s, C11 오류, leak effect (cfr-sup 대 cfr-nopen) | 차이 ≤ 0 |
 | H11 | 실제 실패 분포가 중요하다 | f OOD joint (cfr-sup 대 cfr-noown) | 차이 ≤ 0이면 "지름길 손상으로 충분" |
-| H12 | gold NLL이 오르지 않는다 | 2단계 학습 중 초안 NLL | cad+의 1.5배 초과 |
+| H12 | gold NLL이 오르지 않는다 | `goldnll` 단계: 모든 adapter를 같은 dev 400개의 정답 토큰으로 잰 NLL (학습 로그의 `nll`은 확신도 블록을 포함했으므로 쓰지 않음, 12/13 리뷰) | cad+의 1.5배 초과 |
 | H13 | RLCR이 보정과 표시를 개선한다 | ECE, 표시 재현율 (cfr 대 cfr-sup), 정확도 | 정확도가 1점 넘게 떨어지거나 ECE가 줄지 않음 |
 
 ## 6. 구현 (브랜치 `feature/diagnose-and-train`)
@@ -152,4 +153,5 @@ STAGES="train eval report" CONDS="conf repair cfr-sup cfr rlcr-only cfr-nopen cf
 | 샘플링(temperature 0.7) 기준 확신도와 greedy 추론의 정답률이 어긋난다 | 평가 ECE는 greedy 초안 기준으로 잰다. RLCR 단계가 보정한다 |
 | 확신도 목표와 RLCR 모두 train 세계에서 배우므로(학습한 사례라 정답률이 높음) 시험 분포에서 과신할 수 있다. 그러면 τ=0.5에서 표시가 드물다 | τ sweep과 OOD ECE로 확인한다. 필요하면 dev에서 τ를 고른다 |
 | RLCR이 정확도를 깎는다 | 학습률·step을 작게 두고 cfr-sup과 비교한다 |
+| RLCR 샘플은 Qwen3의 generation_config(top_k=20)를 따른다. Brier가 보정하는 분포는 정확히 정책 자체가 아니라 top-20 샘플러다 | grpo 기준선과 같은 설정이라 비교에는 영향이 없다. 평가는 greedy다 |
 | 수리 단계만큼 생성이 늘어난다 | 수리 대상 사례 비율과 생성 토큰 수를 보고한다. 같은 생성 예산의 대조군(cad+ 초안 여러 개 다수결)은 시간이 되면 추가한다 |

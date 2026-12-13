@@ -14,6 +14,7 @@ RLCR     per-output reward 1[right] - (q - 1[right])^2, averaged; -1 when the re
 """
 import json
 import math
+from itertools import groupby
 
 from evaluation.jtd_llm import answer, last_json
 from sook.lm.data import render
@@ -93,8 +94,9 @@ def library(ex, record=None, twin=None, own=True):
             for s, fails in lib.items()}
 
 
-def corrupt(ex, lib, rng, mix=MIX):
+def corrupt(ex, lib, rng):
     """(draft values, corrupted outputs, masked outputs, source) for one world."""
+    mix = MIX
     gold, fields = ex["gold"], ex["fields"]
     draft = {f: gold[f] for f in fields}
     if rng.random() < P_COPY:
@@ -202,22 +204,26 @@ def reward_rlcr(ex, text):
 # --- metrics --------------------------------------------------------------------------------------
 
 def calibration(items, bins=10):
-    """Per-output calibration of (confidence or None, right) items: ECE, Brier, AURC, coverage."""
-    given = [(q, float(c)) for q, c in items if q is not None]
-    res = {"n": len(items), "missing": len(items) - len(given)}
-    if not given:
+    """Per-output calibration of (confidence or None, right) items: ECE, Brier, AURC. A missing confidence
+    counts as 0, as at inference (the output is re-checked); None everywhere when no output has one."""
+    missing = sum(q is None for q, _ in items)
+    res = {"n": len(items), "missing": missing}
+    if missing == len(items):
         return {**res, "ece": None, "brier": None, "aurc": None, "confidence": None, "accuracy": None}
+    given = [(0.0 if q is None else q, float(c)) for q, c in items]
     by = {}
     for q, c in given:
         by.setdefault(min(int(q * bins), bins - 1), []).append((q, c))
     ece = sum(len(b) / len(given) * abs(sum(c for _, c in b) / len(b) - sum(q for q, _ in b) / len(b)) for b in by.values())
-    ranked = sorted(given, key=lambda x: -x[0])
-    errors, risks = 0.0, []
-    for i, (_, c) in enumerate(ranked, 1):
-        errors += 1 - c
-        risks.append(errors / i)
+    # risk-coverage: outputs with equal confidence enter together, so their order does not matter
+    seen, errors, area = 0, 0.0, 0.0
+    for _, block in groupby(sorted(given, key=lambda x: -x[0]), key=lambda x: x[0]):
+        block = list(block)
+        seen += len(block)
+        errors += sum(1 - c for _, c in block)
+        area += len(block) * errors / seen
     return {**res, "ece": ece, "brier": sum((q - c) ** 2 for q, c in given) / len(given),
-            "aurc": sum(risks) / len(risks), "confidence": sum(q for q, _ in given) / len(given),
+            "aurc": area / len(given), "confidence": sum(q for q, _ in given) / len(given),
             "accuracy": sum(c for _, c in given) / len(given)}
 
 

@@ -378,7 +378,21 @@ def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
         labels = batch.labels[:, -batch.keep:]
         draft = O.nll(logits[:1], labels[:1])
         total = total + draft / 2
-        log["nll"].append(draft.item())
+        # log the gold-answer NLL apart from the confidence block, so it compares with the other conditions
+        text = rows[0][1]
+        cut = text.find(', "confidence"')
+        if cut < 0:
+            log["nll"].append(draft.item())
+        else:
+            ids, offsets = enc.response(text)
+            n_answer = sum(end <= cut for _, end in offsets)
+            answer_only = labels[:1].clone()
+            answer_only[0, labels.shape[1] - len(ids) + n_answer:] = -100
+            confidence_only = labels[:1].clone()
+            confidence_only[0, :labels.shape[1] - len(ids) + n_answer] = -100
+            with torch.no_grad():
+                log["nll"].append(O.nll(logits[:1], answer_only).item())
+                log["nll_conf"].append(O.nll(logits[:1], confidence_only).item())
         if cfg["repair"]:
             weights = torch.ones(labels.shape, device=device)
             if heavy and cfg["gamma"]:
@@ -387,7 +401,7 @@ def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
                 tw = C.token_weights(offsets, C.value_spans(text, heavy), cfg["gamma"]) + [1.0]  # + EOS
                 weights[1, -len(tw):] = torch.tensor(tw, device=device)
             rep = O.weighted_nll(logits[1:], labels[1:], weights[1:])
-            total = total + args.repair_weight * rep / 2
+            total = total + rep / 2
             log["repair"].append(rep.item())
     return total
 
@@ -420,10 +434,9 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
         samples = [s[:s.index(enc.tok.eos_token_id) + 1] if enc.tok.eos_token_id in s else s for s in samples]
         texts = enc.tok.batch_decode(samples, skip_special_tokens=True)
         if kind == "rlcr":
-            from sook.lm.cfr import rlcr_terms
-            terms = [rlcr_terms(e, t) for t in texts]
-            rewards = torch.tensor([-1.0 if x is None else x[0] - x[1] for x in terms], device=device)
-            parsed = [x for x in terms if x is not None]
+            from sook.lm.cfr import reward_rlcr, rlcr_terms
+            rewards = torch.tensor([reward_rlcr(e, t) for t in texts], device=device)
+            parsed = [x for x in (rlcr_terms(e, t) for t in texts) if x is not None]
             if parsed:
                 log["acc"].append(sum(x[0] for x in parsed) / len(parsed))
                 log["brier"].append(sum(x[1] for x in parsed) / len(parsed))
@@ -501,7 +514,9 @@ def train(args):
         raise SystemExit(f"{args.condition} starts from an earlier run: give --init <run folder>")
     device = args.device
     torch.manual_seed(args.seed)
-    rng = Random(f"lm/{args.seed}/{args.condition}")
+    # CFR stage-2 conditions share one stream, so they see the same pair order and, as far as their
+    # settings agree, the same corrupted drafts and flags (paired ablations)
+    rng = Random(f"lm/{args.seed}/" + ("cfr" if cfg.get("objective") == "cfr" else args.condition))
     args.output.mkdir(parents=True, exist_ok=True)
     tok, model, head = load(args, cfg, device)
     enc = Encoder(tok, args.max_prompt)
@@ -512,7 +527,7 @@ def train(args):
         pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(args.max_pairs, len(pairs)))
     drafts = {}
     if cfg.get("objective") == "cfr":
-        path = args.drafts or args.init / "drafts-train.jsonl"
+        path = args.init / "drafts-train.jsonl"
         if not path.exists():
             raise SystemExit(f"{args.condition} needs the init model's own samples: "
                              f"python -m sook.lm.drafts --adapter {args.init / 'adapter'}")
@@ -557,7 +572,7 @@ def train(args):
             for g, lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 g["lr"] = lr * schedule(step, total, warmup)
             log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated", "repair", "corrupted",
-                                   "flagged", "unflagged_wrong", "acc", "brier")}
+                                   "flagged", "unflagged_wrong", "acc", "brier", "nll_conf")}
             optimizer.zero_grad(set_to_none=True)
             for unit in units[step * args.accumulate:(step + 1) * args.accumulate]:
                 loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts)
@@ -600,8 +615,6 @@ def parse(argv=None):
     p.add_argument("--revision")
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
     p.add_argument("--init", type=Path, help="run folder to start from (stage 2: a stage-1 run; stage 3: a stage-2 run)")
-    p.add_argument("--drafts", type=Path, help="own samples of the init model (default <init>/drafts-train.jsonl)")
-    p.add_argument("--repair-weight", type=float, default=1.0)
     p.add_argument("--output", type=Path)
     p.add_argument("--rank", type=int, default=16, help="LoRA rank of a stage-1 run")
     p.add_argument("--epochs", type=int, default=1)

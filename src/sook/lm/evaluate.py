@@ -84,6 +84,15 @@ def detect_mode(args):
     return "answer"
 
 
+def cache_tag(args):
+    """What a cached reply depends on besides its prompt: the model, the adapter path and its weights' file
+    time (a retrained adapter in the same folder gets new replies), the token budget."""
+    weights = Path(args.adapter) / "adapter_model.safetensors" if args.adapter else None
+    stamp = weights.stat().st_mtime_ns if weights is not None and weights.exists() else None
+    return json.dumps([args.model, args.revision, str(args.adapter) if args.adapter else None, args.max_new_tokens]
+                      + ([stamp] if stamp else []))
+
+
 def cached(store, items, tag, get_generate, max_new_tokens, label):
     """{id: reply} for [(id, prompt)], cached in `store` under sha(tag + prompt); missing ones generated."""
     keys = {i: hashlib.sha256((tag + p).encode()).hexdigest()[:16] for i, p in items}
@@ -110,7 +119,7 @@ def repair_pass(examples, drafts, draft_out, flags, fetch):
         obj = last_json(fixed[e["id"]]) if e["id"] in fixed else None
         unparsed += e["id"] in fixed and obj is None
         final[e["id"]] = obj if obj is not None else drafts.get(e["id"])
-    counts = C.repair_counts(examples, draft_out, {i: C.outputs_of(o) for i, o in final.items()}, flags)
+    counts = C.repair_counts(examples, draft_out, {i: outputs_of(o) for i, o in final.items()}, flags)
     return final, {"counts": counts, **C.repair_rates(counts), "repaired": len(items), "repair_unparsed": unparsed}
 
 
@@ -119,8 +128,9 @@ def run(args, generate=None):
     repair (every output re-checked) | selective (outputs with confidence below tau re-checked; docs/38)."""
     args.output.mkdir(parents=True, exist_ok=True)
     mode, taus = detect_mode(args), list(args.tau)
-    tag = json.dumps([args.model, args.revision, str(args.adapter) if args.adapter else None, args.max_new_tokens])
-    summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "mode": mode, "tau": taus,
+    tag = args.tag or cache_tag(args)
+    summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "tag": tag, "mode": mode,
+               "tau": taus,
                "splits": {}}
     state = {"generate": generate}
 
@@ -145,7 +155,7 @@ def run(args, generate=None):
         final, extra, flags = drafts, {}, {}
         conf = {}
         if mode != "answer":
-            draft_out = {e["id"]: C.outputs_of(drafts.get(e["id"])) for e in examples}
+            draft_out = {e["id"]: outputs_of(drafts.get(e["id"])) for e in examples}
             conf = {e["id"]: C.confidence_of(drafts.get(e["id"]), e["fields"]) for e in examples}
             extra["calibration"] = C.calibration([(conf[e["id"]][f], draft_out[e["id"]].get(f) == g)
                                                   for e in examples for f, g in e["gold"].items()])
@@ -225,7 +235,7 @@ def report(runs):
 def report_cfr(runs):
     """Draft vs final accuracy, calibration of the draft's confidence and the repair rates (docs/38 3.1),
     for runs decoded with confidence; empty when there are none."""
-    cols = ("mode", "draft f IID", "f IID", "draft f OOD", "f OOD", "ECE", "Brier", "AURC", "flagged", "flag recall",
+    cols = ("mode", "draft f IID", "f IID", "draft f OOD", "f OOD", "ECE", "Brier", "AURC", "no conf", "flagged", "flag recall",
             "p", "r", "b", "s", "edit")
     lines = ["| run | " + " | ".join(cols) + " |", "|---|---|" + "---:|" * (len(cols) - 1)]
     pct = lambda v: "-" if v is None else f"{100 * v:.1f}"  # noqa: E731
@@ -251,7 +261,8 @@ def report_cfr(runs):
         row = [summary.get("mode", "-"), pct(draft("f-test")), pct(s.get("f-test", {}).get("joint")),
                pct(_mean([draft(k) for k in f_ood])), pct(_mean([s[k]["joint"] for k in f_ood])),
                num(_mean([c["ece"] for c in cal])), num(_mean([c["brier"] for c in cal])),
-               num(_mean([c["aurc"] for c in cal])), pct(rates.get("flag_rate")), pct(rates.get("flag_recall")),
+               num(_mean([c["aurc"] for c in cal])), pct(sum(c["missing"] for c in cal) / max(1, sum(c["n"] for c in cal))),
+               pct(rates.get("flag_rate")), pct(rates.get("flag_recall")),
                pct(rates.get("p")), pct(rates.get("r")), pct(rates.get("b")), pct(rates.get("s")),
                pct(rates.get("edit_rate"))]
         lines.append(f"| {run_dir.name} | " + " | ".join(row) + " |")
@@ -272,6 +283,7 @@ def parse(argv=None):
     p.add_argument("--limit", type=int, help="first N families per split")
     p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective"),
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
+    p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--tau", type=float, nargs="+", default=[0.5],
                    help="selective mode: re-check outputs with confidence below tau; extra values are a sweep")
     p.add_argument("--output", type=Path)
@@ -293,6 +305,8 @@ def rescore(args):
         args.model, args.output = done["model"], folder
         args.adapter = Path(done["adapter"]) if done["adapter"] else None
         args.mode, args.tau = done.get("mode", "answer"), done.get("tau") or [0.5]
+        # the tag the replies were cached under (folders from before the tag was stored: the old formula)
+        args.tag = done.get("tag") or json.dumps([done["model"], args.revision, done["adapter"], args.max_new_tokens])
         run(args, generate=cached_only)
 
 

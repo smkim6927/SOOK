@@ -301,6 +301,8 @@ class TrainingTests(unittest.TestCase):
             for cond in ("conf", "repair", "cfr-sup", "cfr-nopen", "cfr-noown"):
                 seen[cond] = set().union(*self.run_condition(cond, self.root / cond, init=stage1, steps=2))
         self.assertNotIn("repair", seen["conf"])
+        self.assertIn("nll_conf", seen["conf"])  # the answer-only NLL is logged apart from the confidence block
+        self.assertNotIn("nll_conf", seen["repair"])
         for cond in ("repair", "cfr-sup", "cfr-nopen", "cfr-noown"):
             self.assertTrue({"repair", "corrupted", "flagged"} <= seen[cond], cond)
         hist = [json.loads(line) for line in (self.root / "cfr-sup" / "training.jsonl").read_text().splitlines()]
@@ -335,6 +337,24 @@ class TrainingTests(unittest.TestCase):
         plain = O.nll(logits[1:], labels[1:])
         self.assertAlmostEqual(O.weighted_nll(logits[1:], labels[1:], torch.ones_like(weights[1:])).item(), plain.item(), places=5)
         self.assertGreater(O.weighted_nll(logits[1:], labels[1:], weights[1:]).item(), plain.item())
+
+    def test_goldnll(self):
+        from sook.lm import goldnll as G
+        stage1 = self.root / "g-cad"
+        self.run_condition("cad", stage1, steps=1)
+        self.run_condition("cad+", self.root / "g-cadp", init=stage1, steps=1)
+        out = G.run(G.parse([str(stage1), str(self.root / "g-cadp"), str(self.root / "g-missing"), "--base",
+                             "--model", str(self.model), "--data", str(self.data), "--split", "train", "--limit", "3",
+                             "--device", "cpu", "--output", str(self.root / "goldnll.json")]))
+        self.assertEqual(set(out["nll"]), {"base", "g-cad", "g-cadp"})
+        self.assertTrue(all(v > 0 and v == v for v in out["nll"].values()))
+        self.assertNotEqual(out["nll"]["base"], out["nll"]["g-cad"])  # the adapter was applied, then removed
+        again = G.run(G.parse(["--base", "--model", str(self.model), "--data", str(self.data), "--split", "train",
+                               "--limit", "3", "--device", "cpu"]))
+        self.assertAlmostEqual(again["nll"]["base"], out["nll"]["base"], places=4)
+        alone = G.run(G.parse([str(self.root / "g-cadp"), "--model", str(self.model), "--data", str(self.data),
+                               "--split", "train", "--limit", "3", "--device", "cpu"]))
+        self.assertAlmostEqual(alone["nll"]["g-cadp"], out["nll"]["g-cadp"], places=4)  # no adapter stacking
 
     def test_resume(self):
         out = self.root / "resume"

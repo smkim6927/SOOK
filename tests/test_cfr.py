@@ -140,13 +140,15 @@ class MetricTests(unittest.TestCase):
     def test_calibration(self):
         perfect = C.calibration([(1.0, True)] * 3 + [(0.0, False)] * 2)
         self.assertEqual((perfect["ece"], perfect["brier"]), (0, 0))
-        self.assertAlmostEqual(perfect["aurc"], (1 / 4 + 2 / 5) / 5)  # the best ranking of 2 errors in 5
+        self.assertAlmostEqual(perfect["aurc"], 2 * (2 / 5) / 5)  # the two tied errors enter together
         inverted = C.calibration([(0.0, True)] * 3 + [(1.0, False)] * 2)
         self.assertGreater(inverted["aurc"], perfect["aurc"])
-        mid = C.calibration([(0.8, True)] * 4 + [(0.8, False), (None, True)])
-        self.assertAlmostEqual(mid["ece"], 0.0)
-        self.assertAlmostEqual(mid["brier"], (4 * 0.04 + 0.64) / 5)
+        mid = C.calibration([(0.8, True)] * 4 + [(0.8, False), (None, True)])  # a missing confidence counts as 0
+        self.assertAlmostEqual(mid["ece"], 1 / 6)
+        self.assertAlmostEqual(mid["brier"], (4 * 0.04 + 0.64 + 1) / 6)
         self.assertEqual(mid["missing"], 1)
+        tie = [(0.8, False), (0.8, True), (0.3, False)]
+        self.assertAlmostEqual(C.calibration(tie)["aurc"], C.calibration(tie[1::-1] + tie[2:])["aurc"])  # tie order
         over = C.calibration([(0.9, False)] * 2)
         self.assertAlmostEqual(over["ece"], 0.9)
         self.assertIsNone(C.calibration([(None, True)])["ece"])

@@ -21,7 +21,9 @@
 #              impact head, the matched rank for the rest) and sft0 (SFT0=no skips it); then CONDS in order.
 #              CFR stage-2 conditions first sample the cad model's own drafts (PY_EVAL, once per cad run);
 #              cfr starts from cfr-sup and rlcr-only from conf, so list those before them in CONDS
-#   eval       every finished adapter and the base model on the twelve lm splits
+#   eval       every finished adapter and the base model on the twelve lm splits (again after a retrain)
+#   goldnll    gold-answer NLL of every finished adapter on the same dev examples (likelihood displacement,
+#              docs/38 H12) -> $lm/goldnll-dev.json
 #   report     experiments/lm/results-<model>.md
 set -eu
 cd "$(dirname "$0")/../.."
@@ -140,10 +142,14 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         for run in "$lm"/*-s*; do
             [ -e "$run/done" ] || continue
             name=$(basename "$run")
-            [ -s "$lm/eval/$name/summary.json" ] && continue
+            [ "$lm/eval/$name/summary.json" -nt "$run/done" ] && continue  # done, and not retrained since
             # shellcheck disable=SC2086
             "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name" --tau $TAUS
         done
+        ;;
+    goldnll)
+        need "$PY_TRAIN" PY_TRAIN
+        "$PY_TRAIN" -m sook.lm.goldnll --model "$MODEL" --base --output "$lm/goldnll-dev.json" "$lm"/*-s*
         ;;
     report)
         need "$PY_EVAL" PY_EVAL
