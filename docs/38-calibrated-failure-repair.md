@@ -118,7 +118,7 @@ $$\Delta = \sum_{f\in F_\tau}(p_f - r_f) \;+\; \sum_{f\notin F_\tau} p_f\,b_f \;
 
 | | 가설 | 지표 | 기각 |
 |---|---|---|---|
-| H7 | cfr > cad+ | f OOD joint, TCC, leak effect | family bootstrap 차이 구간이 0 포함 또는 음수 |
+| H7 | cfr > cad+ | f OOD joint, TCC, leak effect (37번 8.6: 모든 학습 조건 +25~41, seed 간 최대 9점) | family bootstrap 차이 구간이 0 포함 또는 음수. 누출 효과는 두 seed 모두에서 10점 넘게 줄어야 한다 |
 | H8 | 확신도가 OOD에서도 보정된다 | 출력 단위 ECE, Brier, AURC | cfr의 OOD ECE > 0.1 |
 | H9 | 3.1의 조건이 성립한다 | r − p, b, s | r ≤ p, 또는 b가 cad+의 NSR 수준 |
 | H10 | 벌점이 확신 오류를 줄인다 | s, C11 오류, leak effect (cfr-sup 대 cfr-nopen) | 차이 ≤ 0 |
