@@ -89,23 +89,26 @@ def cache_tag(args):
     time (a retrained adapter in the same folder gets new replies), the token budget."""
     weights = Path(args.adapter) / "adapter_model.safetensors" if args.adapter else None
     stamp = weights.stat().st_mtime_ns if weights is not None and weights.exists() else None
+    extra = json.loads(args.api_extra) if getattr(args, "api_extra", None) else None
     return json.dumps([args.model, args.revision, str(args.adapter) if args.adapter else None, args.max_new_tokens]
-                      + ([stamp] if stamp else []))
+                      + ([stamp] if stamp else []) + ([extra] if extra else []))
 
 
-def cached(store, items, tag, get_generate, max_new_tokens, label):
+def cached(store, items, tag, get_generate, max_new_tokens, label, chunk=256):
     """{id: reply} for [(id, prompt)], cached in `store` under sha(tag + prompt); missing ones generated."""
     keys = {i: hashlib.sha256((tag + p).encode()).hexdigest()[:16] for i, p in items}
     found = {r["key"]: r["reply"] for r in read(store)} if store.exists() else {}
     todo = [(i, p) for i, p in items if keys[i] not in found]
     if todo:
         generate = get_generate()
-        with progress(len(todo), label, "case") as bar:
-            texts = generate([p for _, p in todo], max_new_tokens, bar=bar)
-        with store.open("a", encoding="utf-8") as out:
-            for (i, _), t in zip(todo, texts, strict=True):
-                found[keys[i]] = t
-                out.write(json.dumps({"id": i, "key": keys[i], "reply": t}, ensure_ascii=False) + "\n")
+        with progress(len(todo), label, "case") as bar, store.open("a", encoding="utf-8") as out:
+            for start in range(0, len(todo), chunk):  # saved chunk by chunk: a failure loses one chunk at most
+                part = todo[start:start + chunk]
+                texts = generate([p for _, p in part], max_new_tokens, bar=bar)
+                for (i, _), t in zip(part, texts, strict=True):
+                    found[keys[i]] = t
+                    out.write(json.dumps({"id": i, "key": keys[i], "reply": t}, ensure_ascii=False) + "\n")
+                out.flush()
     return {i: found[keys[i]] for i, _ in items}
 
 
@@ -137,7 +140,8 @@ def run(args, generate=None):
     def get_generate():
         if state["generate"] is None:
             from sook.llm import Generator
-            state["generate"] = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter)
+            state["generate"] = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter,
+                                          api_extra=json.loads(args.api_extra) if args.api_extra else None)
         return state["generate"]
 
     for split in args.splits:
@@ -199,6 +203,8 @@ def run(args, generate=None):
               + (f", draft {res['draft']['joint']:.3f}" if "draft" in res else "")
               + (f", ECE {res['calibration']['ece']:.3f}" if res.get("calibration", {}).get("ece") is not None else ""),
               flush=True)
+    if getattr(state["generate"], "usage", None):  # API runs: tokens and cost of this invocation
+        summary["api_usage"] = state["generate"].usage
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 
@@ -277,7 +283,8 @@ def parse(argv=None):
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
     p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"))
     p.add_argument("--splits", nargs="+", default=list(SPLITS))
-    p.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
+    p.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter"), default="auto")
+    p.add_argument("--api-extra", help="openrouter: JSON merged into each request, e.g. '{\"reasoning\": {\"enabled\": false}}'")
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--max-new-tokens", type=int, default=512)
     p.add_argument("--limit", type=int, help="first N families per split")

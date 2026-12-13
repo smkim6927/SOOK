@@ -94,6 +94,8 @@ def run(args, generate=None):
         wanted.setdefault(bench, []).append(cond)
     config = {"model": args.model, "revision": args.revision, "adapter": str(args.adapter) if args.adapter else None,
               "limit": args.limit, "scorer": "diagnostics-v1"}
+    if args.api_extra:
+        config["api_extra"] = json.loads(args.api_extra)
     args.output.mkdir(parents=True, exist_ok=True)
     for bench in args.benches:
         default = D.CONDITIONS[bench] if bench == "alter" else D.CONDITIONS[bench][:1]
@@ -105,8 +107,8 @@ def run(args, generate=None):
             folder = args.output / bench / cond
             folder.mkdir(parents=True, exist_ok=True)
             tokens = D.TOKENS[cond]
-            keys = {i["id"]: _sha(json.dumps([config["model"], config["revision"], config["adapter"], i["prompt"], tokens]))
-                    for i in items}
+            ident = [config["model"], config["revision"], config["adapter"]] + ([config["api_extra"]] if config.get("api_extra") else [])
+            keys = {i["id"]: _sha(json.dumps(ident + [i["prompt"], tokens])) for i in items}
             store, found = folder / "replies.jsonl", {}
             if store.exists():
                 for line in store.read_text(encoding="utf-8").splitlines():
@@ -117,13 +119,16 @@ def run(args, generate=None):
             if todo:
                 if generate is None:
                     from sook.llm import Generator
-                    generate = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter)
-                with progress(len(todo), f"{bench}/{cond}", "item") as bar:
-                    texts = generate([i["prompt"] for i in todo], tokens, bar=bar)
-                with store.open("a", encoding="utf-8") as out:
-                    for i, text in zip(todo, texts, strict=True):
-                        found[i["id"]] = text
-                        out.write(json.dumps({"id": i["id"], "key": keys[i["id"]], "reply": text}, ensure_ascii=False) + "\n")
+                    generate = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter,
+                                         api_extra=config.get("api_extra"))
+                with progress(len(todo), f"{bench}/{cond}", "item") as bar, store.open("a", encoding="utf-8") as out:
+                    for start in range(0, len(todo), 256):  # saved chunk by chunk: a failure loses one chunk at most
+                        part = todo[start:start + 256]
+                        texts = generate([i["prompt"] for i in part], tokens, bar=bar)
+                        for i, text in zip(part, texts, strict=True):
+                            found[i["id"]] = text
+                            out.write(json.dumps({"id": i["id"], "key": keys[i["id"]], "reply": text}, ensure_ascii=False) + "\n")
+                        out.flush()
             rows = []
             with (folder / "predictions.jsonl").open("w", encoding="utf-8") as out:
                 for i in items:
@@ -196,7 +201,8 @@ def parse(argv=None):
     p.add_argument("--model", default="Qwen/Qwen3-8B")
     p.add_argument("--revision")
     p.add_argument("--adapter", type=Path)
-    p.add_argument("--backend", choices=("auto", "vllm", "hf"), default="auto")
+    p.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter"), default="auto")
+    p.add_argument("--api-extra", help="openrouter: JSON merged into each request")
     p.add_argument("--max-model-len", type=int, default=16384)
     p.add_argument("--limit", type=int, help="first N families per benchmark condition")
     p.add_argument("--raw", type=Path, default=D.RAW)

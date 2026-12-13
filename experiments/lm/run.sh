@@ -24,6 +24,9 @@
 #   eval       every finished adapter and the base model on the twelve lm splits (again after a retrain)
 #   goldnll    gold-answer NLL of every finished adapter on the same dev examples (likelihood displacement,
 #              docs/38 H12) -> $lm/goldnll-dev.json
+#   api        untrained API models (OpenRouter) on the same lm splits and diagnostics: API_MODELS="<id> ...",
+#              API_EXTRA (JSON merged into each request), key from OPENROUTER_API_KEY in the environment;
+#              check prices first: python scripts/api_cost.py --model <id> ...
 #   report     experiments/lm/results-<model>.md
 set -eu
 cd "$(dirname "$0")/../.."
@@ -151,6 +154,19 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         need "$PY_TRAIN" PY_TRAIN
         "$PY_TRAIN" -m sook.lm.goldnll --model "$MODEL" --base --output "$lm/goldnll-dev.json" "$lm"/*-s*
         ;;
+    api)
+        need "$PY_EVAL" PY_EVAL
+        [ -n "${OPENROUTER_API_KEY:-}" ] || { echo "export OPENROUTER_API_KEY in this shell first"; exit 1; }
+        [ -n "${API_MODELS:-}" ] || { echo "set API_MODELS to OpenRouter model ids"; exit 1; }
+        for m in $API_MODELS; do
+            name=$(echo "$m" | tr '/:' '__')
+            "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
+                --output "$runs/api-lm/$name" --tau $TAUS
+            "$PY_EVAL" -m evaluation.diagnose --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
+                --output "$runs/api-diag/$name" \
+                --conditions exante:qa beliefr:direct alter:hints alter:explicit alter:shuffled
+        done
+        ;;
     report)
         need "$PY_EVAL" PY_EVAL
         out=experiments/lm/results-$tag.md
@@ -160,6 +176,13 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             echo "## Trained conditions (lm splits, greedy)"
             "$PY_EVAL" -m sook.lm.evaluate --report "$lm"/eval/*
             echo
+            if [ -d "$runs/api-lm" ]; then
+                echo "## Untrained API models (OpenRouter, same prompts)"
+                "$PY_EVAL" -m sook.lm.evaluate --report "$runs"/api-lm/*
+                echo
+                for d in "$runs"/api-diag/*; do [ -d "$d" ] && "$PY_EVAL" -m evaluation.diagnose --report "$d"; done
+                echo
+            fi
             [ -d "$runs/diag-$tag" ] && "$PY_EVAL" -m evaluation.diagnose --report "$runs/diag-$tag"
             echo
             [ -s "$runs/jtdf-$tag/factorial.md" ] && { echo "## 2x2 factorial, base model"; cat "$runs/jtdf-$tag/factorial.md"; }

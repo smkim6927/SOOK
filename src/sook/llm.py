@@ -2,10 +2,21 @@
 greedy decoding. vLLM is used when installed (`backend="auto"`); it is several times faster on
 long prompts. Prompts longer than the context window are cut from the middle, so the
 instructions at the start and the question at the end survive; `truncated` counts them.
+
+`backend="openrouter"` sends each prompt as one user message to an untrained API model through
+OpenRouter's OpenAI-compatible endpoint (temperature 0, no truncation; the provider applies its own
+chat template). The key comes from the OPENROUTER_API_KEY environment variable and is never written
+anywhere; `api_extra` is merged into every request body (e.g. {"reasoning": {"enabled": false}}).
+OPENROUTER_WORKERS (default 16) sets the parallel requests; `usage` sums tokens and cost.
 """
 from functools import lru_cache
+import json
+import os
+import random
 import re
 import sys
+import threading
+import time
 
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 
@@ -66,10 +77,21 @@ class Generator:
     """`adapter`: a PEFT LoRA folder applied on top of `model` (vLLM LoRARequest, or PeftModel on HF)."""
 
     def __init__(self, model, revision=None, backend="auto", max_model_len=32768, device=None,
-                 batch_tokens=65536, batch_size=16, seed=0, adapter=None, max_lora_rank=64):
+                 batch_tokens=65536, batch_size=16, seed=0, adapter=None, max_lora_rank=64, api_extra=None):
         self.name, self.revision, self.max_model_len = model, revision, max_model_len
         self.batch_tokens, self.batch_size, self.truncated = batch_tokens, batch_size, 0
         self.adapter, self.lora = (str(adapter) if adapter else None), None
+        if backend == "openrouter":
+            if adapter:
+                raise ValueError("an API model takes no adapter")
+            self.backend, self.commit, self.api_extra = backend, None, dict(api_extra or {})
+            self.api_key = os.environ.get("OPENROUTER_API_KEY")
+            if not self.api_key:
+                raise RuntimeError("set OPENROUTER_API_KEY in the environment (not in a file under the repo)")
+            base = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+            self.api_url, self.workers = base + "/chat/completions", int(os.environ.get("OPENROUTER_WORKERS", "16"))
+            self.usage = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "retries": 0}
+            return
         if backend == "auto":
             try:
                 from vllm import LLM  # noqa: F401  (importing the package alone can succeed and LLM fail)
@@ -121,6 +143,8 @@ class Generator:
 
     def __call__(self, prompts, max_new_tokens, bar=None, chunk=512):
         """Greedy replies; a tqdm `bar` advances by one per prompt as chunks of prompts finish."""
+        if self.backend == "openrouter":
+            return self._api(prompts, max_new_tokens, bar)
         texts = [self._render(p, max_new_tokens) for p in prompts]
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar)
@@ -129,12 +153,63 @@ class Generator:
 
     def sample(self, prompts, max_new_tokens, n, temperature, seed=0, bar=None, chunk=256):
         """n sampled replies per prompt (a list of n texts each); vLLM seeds every request."""
+        if self.backend == "openrouter":
+            raise NotImplementedError("sampling is only used for own drafts of local adapters")
         texts = [self._render(p, max_new_tokens) for p in prompts]
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar, n=n, temperature=temperature)
         from vllm import SamplingParams
         params = SamplingParams(n=n, temperature=temperature, top_p=1.0, max_tokens=max_new_tokens, seed=seed)
         return self._vllm(texts, params, bar, chunk)
+
+    def _api(self, prompts, max_new_tokens, bar=None):
+        """One request per prompt, in parallel; raises when a request still fails after the retries, so
+        callers that save replies chunk by chunk lose at most the current chunk."""
+        from concurrent.futures import ThreadPoolExecutor
+        lock = threading.Lock()
+
+        def one(prompt):
+            body = {"model": self.name, "messages": [{"role": "user", "content": prompt}], "temperature": 0,
+                    "max_tokens": max_new_tokens, "usage": {"include": True}, **self.api_extra}
+            text, usage, retries = self._post(body)
+            with lock:
+                self.usage["requests"] += 1
+                self.usage["retries"] += retries
+                self.usage["prompt_tokens"] += usage.get("prompt_tokens") or 0
+                self.usage["completion_tokens"] += usage.get("completion_tokens") or 0
+                self.usage["cost"] += float(usage.get("cost") or 0)
+                if bar is not None:
+                    bar.update(1)
+            return THINK.sub("", text).strip()
+
+        with ThreadPoolExecutor(max(1, self.workers)) as pool:
+            return list(pool.map(one, prompts))
+
+    def _post(self, body, tries=8, timeout=600):
+        """(reply text, usage, retries). Rate limits, server errors, timeouts and provider errors are
+        retried with backoff; a request the API rejects (bad model id, no credit, bad key) raises at once."""
+        import urllib.error
+        import urllib.request
+        data = json.dumps(body).encode()
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        problem = None
+        for attempt in range(tries):
+            try:
+                req = urllib.request.Request(self.api_url, data=data, headers=headers)
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    out = json.loads(r.read())
+                choices = out.get("choices") or []
+                if choices and choices[0].get("message") is not None and "error" not in out:
+                    return choices[0]["message"].get("content") or "", out.get("usage") or {}, attempt
+                problem = str(out.get("error") or out)[:300]
+            except urllib.error.HTTPError as exc:
+                problem = f"HTTP {exc.code}: {exc.read()[:300]!r}"
+                if exc.code in (400, 401, 402, 403, 404):
+                    raise RuntimeError(f"OpenRouter rejected the request for {self.name}: {problem}") from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as exc:
+                problem = f"{type(exc).__name__}: {exc}"
+            time.sleep(min(60.0, 2 ** attempt) + random.random())
+        raise RuntimeError(f"OpenRouter failed {tries} times for {self.name}: {problem}")
 
     def _vllm(self, texts, params, bar, chunk):
         """All replies of every rendered prompt (chunks only so that progress shows; vLLM batches inside)."""
