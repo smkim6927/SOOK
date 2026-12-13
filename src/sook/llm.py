@@ -134,7 +134,23 @@ class Generator:
                 bar.update(len(outs))
         return replies
 
-    def _hf(self, texts, max_new_tokens, bar=None):
+    def sample(self, prompts, max_new_tokens, n, temperature, seed=0, bar=None, chunk=256):
+        """n sampled replies per prompt (a list of n texts each); vLLM seeds every request."""
+        texts = [self._render(p, max_new_tokens) for p in prompts]
+        if self.backend != "vllm":
+            return self._hf(texts, max_new_tokens, bar, n=n, temperature=temperature)
+        from vllm import SamplingParams
+        params, replies = SamplingParams(n=n, temperature=temperature, top_p=1.0, max_tokens=max_new_tokens,
+                                         seed=seed), []
+        for start in range(0, len(texts), chunk):
+            outs = self.llm.generate(texts[start:start + chunk], params, use_tqdm=False,
+                                     **({"lora_request": self.lora} if self.lora else {}))
+            replies += [[THINK.sub("", o.text).strip() for o in r.outputs] for r in outs]
+            if bar is not None:
+                bar.update(len(outs))
+        return replies
+
+    def _hf(self, texts, max_new_tokens, bar=None, n=None, temperature=None):
         import torch
         lengths = [len(self.tokenizer.encode(t, add_special_tokens=False)) for t in texts]
         order = sorted(range(len(texts)), key=lambda i: -lengths[i])
@@ -148,12 +164,16 @@ class Generator:
             batch_ids = order[start:end]
             batch = self.tokenizer([texts[i] for i in batch_ids], return_tensors="pt", padding=True,
                                    add_special_tokens=False).to(self.model.device)
+            sampling = {"do_sample": True, "temperature": temperature, "num_return_sequences": n} if n else {"do_sample": False}
             with torch.inference_mode():
-                out = self.model.generate(**batch, max_new_tokens=max_new_tokens, do_sample=False,
-                                          pad_token_id=self.tokenizer.pad_token_id)
+                out = self.model.generate(**batch, max_new_tokens=max_new_tokens,
+                                          pad_token_id=self.tokenizer.pad_token_id, **sampling)
             decoded = self.tokenizer.batch_decode(out[:, batch.input_ids.shape[1]:], skip_special_tokens=True)
+            decoded = [THINK.sub("", t).strip() for t in decoded]
+            if n:  # num_return_sequences keeps each prompt's samples together
+                decoded = [decoded[j * n:(j + 1) * n] for j in range(len(batch_ids))]
             for i, text in zip(batch_ids, decoded, strict=True):
-                outputs[i] = THINK.sub("", text).strip()
+                outputs[i] = text
             if bar is not None:
                 bar.update(len(batch_ids))
             start = end

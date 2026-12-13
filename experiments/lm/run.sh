@@ -5,6 +5,8 @@
 #   STAGES="train eval report" sh experiments/lm/run.sh                # every condition, seed 777
 #   STAGES="train eval report" SEEDS=911 CONDS="sir dpo" SFT0=no sh experiments/lm/run.sh
 #                                                                       # main comparison, one more seed
+#   STAGES="train eval report" CONDS="conf repair cfr-sup cfr rlcr-only cfr-nopen cfr-noown" SFT0=no \
+#       sh experiments/lm/run.sh                                        # calibrated failure repair (docs/38)
 # Two Python environments:
 #   PY_EVAL   vLLM + transformers (generation; default ./.venv-bench/bin/python)
 #   PY_TRAIN  training (default ./.venv-lm/bin/python): the bench env's torch and transformers plus
@@ -16,7 +18,9 @@
 #              solve_cot; the 2x2 analysis table
 #   atoke      AToKe recency/staleness pairs from the archived bench run (CPU)
 #   train      per seed: stage 1 cad at the ranks CONDS start from (R_HEAD for the conditions with the
-#              impact head, the matched rank for the rest) and sft0 (SFT0=no skips it); then CONDS in order
+#              impact head, the matched rank for the rest) and sft0 (SFT0=no skips it); then CONDS in order.
+#              CFR stage-2 conditions first sample the cad model's own drafts (PY_EVAL, once per cad run);
+#              cfr starts from cfr-sup and rlcr-only from conf, so list those before them in CONDS
 #   eval       every finished adapter and the base model on the twelve lm splits
 #   report     experiments/lm/results-<model>.md
 set -eu
@@ -36,9 +40,20 @@ MAX_PAIRS=${MAX_PAIRS:-1600}
 # main comparison first, then ablations, then GRPO (slowest per step)
 CONDS=${CONDS:-"sir dpo cad+ twinpo sir-pres twinipo sir-head sir-text sir-rev grpo"}
 GRPO_STEPS=${GRPO_STEPS:-100}
+# CFR selective repair: re-check outputs with confidence below the first tau; the others are a sweep
+TAUS=${TAUS:-"0.5 0.7 0.9"}
 mkdir -p "$runs" "$lm"
 
 headed() { case "$1" in sir|sir-text|sir-pres|sir-rev) return 0 ;; *) return 1 ;; esac; }
+drafted() { case "$1" in conf|repair|cfr-sup|cfr-nopen|cfr-noown) return 0 ;; *) return 1 ;; esac; }
+# the run a condition starts from: a stage-2 run for the RLCR stage, else the stage-1 cad of its rank
+init_for() {
+    case $1 in
+    cfr) echo "$lm/cfr-sup-s$2" ;;
+    rlcr-only) echo "$lm/conf-s$2" ;;
+    *) if headed "$1"; then echo "$lm/cad-r$R_HEAD-s$2"; else echo "$lm/cad-r$r_plain-s$2"; fi ;;
+    esac
+}
 need() { [ -x "$1" ] || { echo "no python at $1 (set $2)"; exit 1; }; }
 
 for stage in ${STAGES:-data diag factorial atoke train eval report}; do
@@ -99,11 +114,19 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
             done
             for cond in $CONDS; do
-                if headed "$cond"; then init="$lm/cad-r$R_HEAD-s$seed"; else init="$lm/cad-r$r_plain-s$seed"; fi
+                init=$(init_for "$cond" "$seed")
                 out="$lm/$cond-s$seed"
                 [ -e "$out/done" ] && continue
-                extra="--max-pairs $MAX_PAIRS --lr 2e-5 --accumulate 8"
-                [ "$cond" = grpo ] && extra="--max-steps $GRPO_STEPS --lr 1e-5 --accumulate 8"
+                [ -e "$init/done" ] || { echo "$cond starts from $init, which is not trained: put it earlier in CONDS"; exit 1; }
+                if drafted "$cond" && [ ! -e "$init/drafts-train.done" ]; then
+                    need "$PY_EVAL" PY_EVAL
+                    "$PY_EVAL" -m sook.lm.drafts --model "$MODEL" --adapter "$init/adapter" 2>&1 | tee -a "$init/drafts-train.log"
+                    [ -e "$init/drafts-train.done" ] || { echo "drafts failed: $init (see $init/drafts-train.log)"; exit 1; }
+                fi
+                case $cond in
+                grpo|cfr|rlcr-only) extra="--max-steps $GRPO_STEPS --lr 1e-5 --accumulate 8" ;;
+                *) extra="--max-pairs $MAX_PAIRS --lr 2e-5 --accumulate 8" ;;
+                esac
                 # shellcheck disable=SC2086
                 "$PY_TRAIN" -m sook.lm.train --condition "$cond" --seed "$seed" --model "$MODEL" --init "$init" \
                     --output "$out" $extra 2>&1 | tee -a "$out.log"
@@ -118,7 +141,8 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             [ -e "$run/done" ] || continue
             name=$(basename "$run")
             [ -s "$lm/eval/$name/summary.json" ] && continue
-            "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name"
+            # shellcheck disable=SC2086
+            "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name" --tau $TAUS
         done
         ;;
     report)

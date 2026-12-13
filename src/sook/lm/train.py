@@ -26,6 +26,16 @@ Stage 2, one pair of worlds (x, x') per micro-step, NLL on both worlds' gold ans
               the intervention leaves unchanged (also on null pairs, where the baselines get no contrast)
   sir-head / sir-text / sir-pres / sir-rev   ablations without the head / impact text / preserve / revise
 
+Calibrated failure repair (CFR, docs/38). Stage 2 from cad (needs <init>/drafts-train.jsonl, the init
+model's own samples from `python -m sook.lm.drafts`); one pair per micro-step, both worlds:
+  conf       draft NLL with the confidence block (targets (c + 1) / (K + 2) from the own samples)
+  repair     draft NLL (answer only) + repair NLL on a corrupted draft with every output flagged
+  cfr-sup    draft NLL with confidence + repair NLL on a corrupted draft with sampled flags; unflagged
+             corrupted outputs (confident errors) weigh 1 + gamma
+  cfr-nopen  cfr-sup with gamma = 0          cfr-noown  cfr-sup without own samples in the corruption
+Stage 3 (RLCR, GRPO on sampled drafts, reward mean over outputs of 1[right] - (q - 1[right])^2):
+  cfr        from cfr-sup                    rlcr-only  from conf
+
 Parameter parity: SIR's LoRA rank plus its head match the baselines' rank (`--match-rank`); conditions
 with the head start from a stage-1 adapter of the smaller rank. Every run writes adapter/, head.pt (SIR),
 train_state.json, optimizer.pt and training.jsonl, and resumes from them.
@@ -57,7 +67,20 @@ CONDITIONS = {
     "sir-text": dict(stage=2, objective="sir", target="answer", head=True, revise=True, preserve=True),
     "sir-pres": dict(stage=2, objective="sir", target="impact", head=True, revise=True, preserve=False),
     "sir-rev": dict(stage=2, objective="sir", target="impact", head=True, revise=False, preserve=True),
+    # calibrated failure repair (docs/38); `infer` tells sook.lm.evaluate how to decode
+    "conf": dict(stage=2, objective="cfr", target="answer", confidence=True, repair=False, infer="confidence"),
+    "repair": dict(stage=2, objective="cfr", target="answer", confidence=False, repair=True, flags="all", own=True,
+                   gamma=0.0, infer="repair"),
+    "cfr-sup": dict(stage=2, objective="cfr", target="answer", confidence=True, repair=True, flags="sampled", own=True,
+                    gamma=1.0, infer="selective"),
+    "cfr-nopen": dict(stage=2, objective="cfr", target="answer", confidence=True, repair=True, flags="sampled",
+                      own=True, gamma=0.0, infer="selective"),
+    "cfr-noown": dict(stage=2, objective="cfr", target="answer", confidence=True, repair=True, flags="sampled",
+                      own=False, gamma=1.0, infer="selective"),
+    "cfr": dict(stage=3, objective="rlcr", target="answer", infer="selective"),
+    "rlcr-only": dict(stage=3, objective="rlcr", target="answer", infer="confidence"),
 }
+SAMPLED = ("grpo", "rlcr")  # objectives trained on sampled answers, one example per unit
 
 
 # --- texts ----------------------------------------------------------------------------------------
@@ -66,8 +89,9 @@ def _value(v):
     return tuple(v) if isinstance(v, list) else v
 
 
-def response(ex, target, override=None):
-    """The target text of an example: the answer (or impact then answer) with `override`'s outputs."""
+def response(ex, target, override=None, confidence=None):
+    """The target text of an example: the answer (or impact then answer) with `override`'s outputs, and
+    with `confidence` ({output: q}) after the answer when given."""
     override = override or {}
     versions = {r: override.get(r, v) for r, v in ex["answer"]["versions"].items()}
     decisions = {}
@@ -75,6 +99,8 @@ def response(ex, target, override=None):
         label, amount = _value(override.get(d, (v["label"], v["amount"])))
         decisions[d] = {"label": label, "amount": amount}
     body = {"versions": versions, "decisions": decisions}
+    if confidence is not None:
+        body["confidence"] = {f: confidence[f] for f in ex["fields"]}
     return render({"impact": ex["impact"], **body} if target == "impact" else body)
 
 
@@ -164,16 +190,21 @@ class Encoder:
     def __init__(self, tokenizer, max_prompt=6144):
         self.tok, self.max_prompt, self.cache = tokenizer, max_prompt, {}
 
-    def prompt(self, text):
+    def prompt(self, text, cache=True):
+        if not cache:
+            return self._encode(text)
         if text not in self.cache:
-            rendered = self.tok.apply_chat_template([{"role": "user", "content": text}], tokenize=False,
-                                                    add_generation_prompt=True, enable_thinking=False)
-            ids = self.tok(rendered, add_special_tokens=False)["input_ids"]
-            if len(ids) > self.max_prompt:  # keep the instructions and the end of the case
-                head = self.max_prompt // 4
-                ids = ids[:head] + ids[len(ids) - (self.max_prompt - head):]
-            self.cache[text] = ids
+            self.cache[text] = self._encode(text)
         return self.cache[text]
+
+    def _encode(self, text):
+        rendered = self.tok.apply_chat_template([{"role": "user", "content": text}], tokenize=False,
+                                                add_generation_prompt=True, enable_thinking=False)
+        ids = self.tok(rendered, add_special_tokens=False)["input_ids"]
+        if len(ids) > self.max_prompt:  # keep the instructions and the end of the case
+            head = self.max_prompt // 4
+            ids = ids[:head] + ids[len(ids) - (self.max_prompt - head):]
+        return ids
 
     def response(self, text):
         enc = self.tok(text, add_special_tokens=False, return_offsets_mapping=True)
@@ -186,10 +217,12 @@ def forward(model, batch, hidden=False):
     return out.logits, (out.hidden_states[-1] if hidden else None)
 
 
-def logps(model, enc, rows, device, hidden=False):
-    """Sequence log-probabilities of (prompt text, response text) rows sharing one forward pass."""
+def logps(model, enc, rows, device, hidden=False, cached=None):
+    """Sequence log-probabilities of (prompt text, response text) rows sharing one forward pass;
+    `cached[i]` False encodes row i's prompt without caching it (one-off repair prompts)."""
     from sook.lm.objectives import seq_logp
-    ids = [(enc.prompt(p), enc.response(r)[0]) for p, r in rows]
+    cached = cached or [True] * len(rows)
+    ids = [(enc.prompt(p, c), enc.response(r)[0]) for (p, r), c in zip(rows, cached, strict=True)]
     batch = collate(enc.tok, ids, device)
     logits, states = forward(model, batch, hidden)
     return seq_logp(logits, batch.labels[:, -batch.keep:]), logits, batch, states
@@ -292,18 +325,20 @@ def stage1_units(cfg, examples, rng, epochs):
 
 
 def stage2_units(cfg, pairs, examples, rng, epochs):
-    if cfg["objective"] == "grpo":
+    """Units of stage 2 and 3: one sampled example (grpo, rlcr) or one pair of worlds (the rest)."""
+    if cfg["objective"] in SAMPLED:
         ids = sorted({p[k] for p in pairs for k in ("a", "b")})
         units = []
         for _ in range(epochs):
             rng.shuffle(ids)
-            units += [("grpo", i) for i in ids]
+            units += [(cfg["objective"], i) for i in ids]
         return units
+    kind = "cfr" if cfg["objective"] == "cfr" else "pair"
     units = []
     for _ in range(epochs):
         order = list(range(len(pairs)))
         rng.shuffle(order)
-        units += [("pair", i) for i in order]
+        units += [(kind, i) for i in order]
     return units
 
 
@@ -319,11 +354,52 @@ def reward(ex, text):
     return sum(hits) / len(hits) + float(all(hits))
 
 
-def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log):
+def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
+    """CFR stage 2 (docs/38): per world, the draft NLL (with the confidence block when the condition has
+    one) and the weighted repair NLL on a corrupted draft; failure answers only enter as input."""
+    import torch
+    from sook.lm import cfr as C
+    from sook.lm import objectives as O
+    total = 0.0
+    for w, o in ((a, b), (b, a)):
+        rec = drafts.get(w["id"])
+        rows = [(w["prompt"], response(w, "answer", confidence=rec["confidence"] if cfg["confidence"] else None))]
+        heavy = []
+        if cfg["repair"]:
+            twin = {f: o["gold"][f] for f in p["change"]} if p["change"] else None
+            values, corrupted, masked, _ = C.corrupt(w, C.library(w, rec, twin, own=cfg["own"]), rng)
+            flags = C.training_flags(w, corrupted, masked, rng, everything=cfg["flags"] == "all")
+            heavy = [f for f in w["fields"] if f in corrupted and f not in flags]
+            rows.append((C.repair_prompt(w, values, flags), response(w, "answer")))
+            log["corrupted"].append(len(corrupted) / len(w["fields"]))
+            log["flagged"].append(len(flags) / len(w["fields"]))
+            log["unflagged_wrong"].append(len(heavy) / len(w["fields"]))
+        _, logits, batch, _ = logps(model, enc, rows, device, cached=[True, False][:len(rows)])
+        labels = batch.labels[:, -batch.keep:]
+        draft = O.nll(logits[:1], labels[:1])
+        total = total + draft / 2
+        log["nll"].append(draft.item())
+        if cfg["repair"]:
+            weights = torch.ones(labels.shape, device=device)
+            if heavy and cfg["gamma"]:
+                text = rows[1][1]
+                _, offsets = enc.response(text)
+                tw = C.token_weights(offsets, C.value_spans(text, heavy), cfg["gamma"]) + [1.0]  # + EOS
+                weights[1, -len(tw):] = torch.tensor(tw, device=device)
+            rep = O.weighted_nll(logits[1:], labels[1:], weights[1:])
+            total = total + args.repair_weight * rep / 2
+            log["repair"].append(rep.item())
+    return total
+
+
+def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts=None):
     """Loss of one micro-step (the caller divides by the accumulation); None when it has no gradient."""
     import torch
     from sook.lm import objectives as O
     kind, ref_id = unit
+    if kind == "cfr":
+        p = pairs[ref_id]
+        return cfr_loss(cfg, args, model, enc, p, ex[p["a"]], ex[p["b"]], drafts or {}, rng, device, log)
     target, beta = cfg["target"], args.beta
     if kind == "nll":
         e = ex[ref_id]
@@ -331,7 +407,7 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
         loss = O.nll(logits, batch.labels[:, -batch.keep:])
         log["nll"].append(loss.item())
         return loss
-    if kind == "grpo":
+    if kind in SAMPLED:
         e = ex[ref_id]
         prompt = enc.prompt(e["prompt"])
         model.eval()
@@ -343,7 +419,16 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
         samples = [s[len(prompt):].tolist() for s in out]
         samples = [s[:s.index(enc.tok.eos_token_id) + 1] if enc.tok.eos_token_id in s else s for s in samples]
         texts = enc.tok.batch_decode(samples, skip_special_tokens=True)
-        rewards = torch.tensor([reward(e, t) for t in texts], device=device)
+        if kind == "rlcr":
+            from sook.lm.cfr import rlcr_terms
+            terms = [rlcr_terms(e, t) for t in texts]
+            rewards = torch.tensor([-1.0 if x is None else x[0] - x[1] for x in terms], device=device)
+            parsed = [x for x in terms if x is not None]
+            if parsed:
+                log["acc"].append(sum(x[0] for x in parsed) / len(parsed))
+                log["brier"].append(sum(x[1] for x in parsed) / len(parsed))
+        else:
+            rewards = torch.tensor([reward(e, t) for t in texts], device=device)
         adv = O.group_advantages(rewards)
         log["reward"].append(rewards.mean().item())
         if not adv.abs().sum():
@@ -412,8 +497,8 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
 def train(args):
     import torch
     cfg = CONDITIONS[args.condition]
-    if cfg["stage"] == 2 and not args.init:
-        raise SystemExit(f"{args.condition} is a stage-2 condition: give --init <stage-1 run>")
+    if cfg["stage"] >= 2 and not args.init:
+        raise SystemExit(f"{args.condition} starts from an earlier run: give --init <run folder>")
     device = args.device
     torch.manual_seed(args.seed)
     rng = Random(f"lm/{args.seed}/{args.condition}")
@@ -425,8 +510,18 @@ def train(args):
     pairs = read(args.data / "pairs-train.jsonl")
     if args.max_pairs:
         pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(args.max_pairs, len(pairs)))
+    drafts = {}
+    if cfg.get("objective") == "cfr":
+        path = args.drafts or args.init / "drafts-train.jsonl"
+        if not path.exists():
+            raise SystemExit(f"{args.condition} needs the init model's own samples: "
+                             f"python -m sook.lm.drafts --adapter {args.init / 'adapter'}")
+        drafts = {r["id"]: r for r in read(path)}
+        missing = sorted({p[k] for p in pairs for k in ("a", "b")} - set(drafts))
+        if missing:
+            raise SystemExit(f"{path} lacks {len(missing)} training examples (e.g. {missing[0]}); finish the drafts")
     refs = {}
-    if cfg["stage"] == 2 and cfg["objective"] not in ("nll", "grpo"):
+    if cfg.get("objective") in ("dpo", "twinpo", "twinipo", "sir"):
         if (args.output / "adapter").exists() and not (args.init / f"ref-{cfg['target']}.pt").exists():
             raise SystemExit("resuming without the cached reference: it must come from the --init weights")
         items = reference_items(cfg, pairs, ex)
@@ -461,10 +556,11 @@ def train(args):
         for step in range(state["step"], total):
             for g, lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 g["lr"] = lr * schedule(step, total, warmup)
-            log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated")}
+            log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated", "repair", "corrupted",
+                                   "flagged", "unflagged_wrong", "acc", "brier")}
             optimizer.zero_grad(set_to_none=True)
             for unit in units[step * args.accumulate:(step + 1) * args.accumulate]:
-                loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log)
+                loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts)
                 if loss is not None and torch.is_tensor(loss):
                     if not torch.isfinite(loss):
                         raise ValueError(f"non-finite loss at step {step}")
@@ -478,7 +574,8 @@ def train(args):
             if wb is not None:
                 wb.log({f"train/{k}": v for k, v in values.items()})
             if bar is not None:
-                bar.set_postfix({k: f"{v:.3f}" for k, v in values.items() if k in ("nll", "pair", "preserve", "head", "reward")},
+                bar.set_postfix({k: f"{v:.3f}" for k, v in values.items()
+                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier")},
                                 refresh=False)
                 bar.update(1)
             if (step + 1) % args.save_every == 0 or step + 1 == total:
@@ -502,7 +599,9 @@ def parse(argv=None):
     p.add_argument("--model", default=MODEL)
     p.add_argument("--revision")
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
-    p.add_argument("--init", type=Path, help="stage-1 run folder (stage-2 conditions)")
+    p.add_argument("--init", type=Path, help="run folder to start from (stage 2: a stage-1 run; stage 3: a stage-2 run)")
+    p.add_argument("--drafts", type=Path, help="own samples of the init model (default <init>/drafts-train.jsonl)")
+    p.add_argument("--repair-weight", type=float, default=1.0)
     p.add_argument("--output", type=Path)
     p.add_argument("--rank", type=int, default=16, help="LoRA rank of a stage-1 run")
     p.add_argument("--epochs", type=int, default=1)

@@ -125,6 +125,57 @@ class EvaluateTests(unittest.TestCase):
                 E.rescore(E.parse(["--data", str(data), "--splits", "v2-test_iid", "--rescore", str(out)]))
 
 
+    def test_selective_repair(self):
+        from sook.lm import cfr as C
+        from sook.lm import evaluate as E
+        ex, pairs = tiny_examples()
+        v2 = [e for e in ex if e["source"] == "v2"]
+        ids = {e["id"] for e in v2}
+        by_prompt = {e["prompt"]: e for e in v2}
+        bad = lambda v: ["not a label", -1] if isinstance(v, list) else "v999"  # noqa: E731
+
+        def generate(prompts, *_, **__):
+            out = []
+            for q in prompts:
+                base, _, rest = q.partition("\n\nDraft answer to re-check:")
+                e = by_prompt[base]
+                if rest:  # a repair: the gold answer
+                    out.append(T.response(e, "answer"))
+                else:  # a draft: the first output wrong and unsure, the rest right and sure
+                    one = e["fields"][0]
+                    conf = {f: 0.2 if f == one else 0.9 for f in e["fields"]}
+                    out.append(T.response(e, "answer", {one: bad(e["gold"][one])}, confidence=conf))
+            return out
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data, run = Path(tmp) / "data", Path(tmp) / "runs" / "cfr-s1"
+            data.mkdir()
+            (run / "adapter").mkdir(parents=True)
+            (run / "config.json").write_text(json.dumps({"objective": {"infer": "selective"}}))
+            (data / "v2-test_iid.jsonl").write_text("".join(json.dumps(e) + "\n" for e in v2))
+            (data / "pairs-v2-test_iid.jsonl").write_text(
+                "".join(json.dumps(p) + "\n" for p in pairs if p["a"] in ids))
+            out = Path(tmp) / "eval" / "cfr-s1"
+            args = E.parse(["--data", str(data), "--splits", "v2-test_iid", "--output", str(out),
+                            "--adapter", str(run / "adapter"), "--tau", "0.5", "0.95"])
+            E.run(args, generate=generate)
+            summary = json.loads((out / "summary.json").read_text())
+            res = summary["splits"]["v2-test_iid"]
+            self.assertEqual(summary["mode"], "selective")
+            self.assertEqual((res["draft"]["joint"], res["joint"]), (0, 1))
+            rep = res["repair"]
+            self.assertEqual((rep["p"], rep["r"], rep["flag_recall"], rep["flag_precision"]), (0, 1, 1, 1))
+            self.assertEqual(rep["b"], 0)  # the unflagged outputs were right and stayed right
+            self.assertIsNone(rep["s"])  # no unflagged output was wrong
+            self.assertEqual(rep["repaired"], len(v2))
+            self.assertEqual(res["sweep"]["0.95"]["flag_rate"], 1)  # every output below 0.95
+            self.assertAlmostEqual(res["calibration"]["accuracy"], C.calibration(
+                [(0.2 if f == e["fields"][0] else 0.9, f != e["fields"][0]) for e in v2 for f in e["fields"]])["accuracy"])
+            self.assertIn("| cfr-s1 | selective |", E.report_cfr([out]))
+            E.rescore(E.parse(["--data", str(data), "--splits", "v2-test_iid", "--rescore", str(out)]))
+            self.assertEqual(json.loads((out / "summary.json").read_text()), summary)
+
+
 class RankTests(unittest.TestCase):
     def test_qwen3_8b(self):
         cfg = type("C", (), {"hidden_size": 4096, "intermediate_size": 12288, "num_hidden_layers": 36,
@@ -207,7 +258,7 @@ class TrainingTests(unittest.TestCase):
         history = [json.loads(line) for line in (output / "training.jsonl").read_text().splitlines()]
         self.assertTrue(history)
         for row in history:
-            for k in ("nll", "pair", "preserve", "head"):
+            for k in ("nll", "pair", "preserve", "head", "repair"):
                 if k in row:
                     self.assertTrue(math.isfinite(row[k]), (condition, row))
         return history
@@ -231,6 +282,59 @@ class TrainingTests(unittest.TestCase):
         self.assertIn("reward", seen["grpo"])
         self.assertTrue((self.root / "sir" / "head.pt").exists())
         self.assertTrue((stage1 / "ref-answer.pt").exists() and (stage1 / "ref-impact.pt").exists())
+
+    def test_cfr_conditions(self):
+        from unittest import mock
+        from sook.lm import cfr as C
+        stage1 = self.root / "cad-cfr"
+        self.run_condition("cad", stage1, steps=1)
+        with self.assertRaises(SystemExit):  # no own samples yet
+            self.run_condition("cfr-sup", self.root / "no-drafts", init=stage1, steps=1)
+        rows = []
+        for e in (json.loads(line) for line in (self.data / "train.jsonl").read_text().splitlines()):
+            neg = e["negatives"][0]["outputs"] if e["negatives"] else {}
+            rows.append(C.draft_record(e, [T.response(e, "answer"), T.response(e, "answer", neg), "garbage"]))
+        (stage1 / "drafts-train.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        seen = {}
+        # every corrupted output unflagged, so the confident-error weights are exercised
+        with mock.patch.object(C, "P_MISS", 1.0), mock.patch.object(C, "P_COPY", 0.0):
+            for cond in ("conf", "repair", "cfr-sup", "cfr-nopen", "cfr-noown"):
+                seen[cond] = set().union(*self.run_condition(cond, self.root / cond, init=stage1, steps=2))
+        self.assertNotIn("repair", seen["conf"])
+        for cond in ("repair", "cfr-sup", "cfr-nopen", "cfr-noown"):
+            self.assertTrue({"repair", "corrupted", "flagged"} <= seen[cond], cond)
+        hist = [json.loads(line) for line in (self.root / "cfr-sup" / "training.jsonl").read_text().splitlines()]
+        self.assertTrue(any(r.get("unflagged_wrong", 0) > 0 for r in hist))  # weighted confident errors ran
+        for cond, init in (("cfr", "cfr-sup"), ("rlcr-only", "conf")):
+            hist = self.run_condition(cond, self.root / cond, init=self.root / init, steps=1)
+            self.assertIn("reward", set().union(*hist))
+            config = json.loads((self.root / cond / "config.json").read_text())
+            self.assertEqual(config["objective"]["stage"], 3)
+        self.assertEqual(json.loads((self.root / "cfr-sup" / "config.json").read_text())["objective"]["infer"], "selective")
+
+    def test_repair_weights_align(self):
+        from transformers import AutoTokenizer
+        from sook.lm import cfr as C
+        from sook.lm import objectives as O
+        tok = AutoTokenizer.from_pretrained(self.model)
+        enc = T.Encoder(tok)
+        e = json.loads((self.data / "train.jsonl").read_text().splitlines()[0])
+        heavy = e["fields"][:1]
+        text = T.response(e, "answer")
+        ids, offsets = enc.response(text)
+        tw = C.token_weights(offsets, C.value_spans(text, heavy), 1.0) + [1.0]
+        batch = T.collate(tok, [(enc.prompt("short"), enc.response("{}")[0]), (enc.prompt(e["prompt"]), ids)], "cpu")
+        labels = batch.labels[:, -batch.keep:]
+        weights = torch.ones(labels.shape)
+        weights[1, -len(tw):] = torch.tensor(tw)
+        marked = [int(t) for t, w in zip(labels[1], weights[1]) if w > 1]
+        a, b = C.value_spans(text, heavy)[heavy[0]]
+        self.assertIn(text[a:b], tok.decode(marked))  # the weighted tokens cover exactly the value
+        self.assertNotIn(-100, marked)
+        logits = torch.randn(2, labels.shape[1], len(tok))
+        plain = O.nll(logits[1:], labels[1:])
+        self.assertAlmostEqual(O.weighted_nll(logits[1:], labels[1:], torch.ones_like(weights[1:])).item(), plain.item(), places=5)
+        self.assertGreater(O.weighted_nll(logits[1:], labels[1:], weights[1:]).item(), plain.item())
 
     def test_resume(self):
         out = self.root / "resume"

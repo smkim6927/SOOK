@@ -9,6 +9,7 @@ the roles swapped.
   twinpo          softplus(-(u1 + u2)): one preference between the two matchings of answers to worlds
                   (C2-DPO's L_c). Never larger than per_world_dpo, so one world can compensate the other
   twinipo         ((u1 + u2) / beta - 1 / (2 tau))^2: the IPO form for deterministic preferences
+  weighted_nll    NLL with per-token weights (CFR repair: confident errors weigh 1 + gamma)
   impact_bce      the impact head: per output, [changed by a correction, changed by the cutoff]
   grpo            group-normalised advantages times the token-mean log-probability of each sample
 """
@@ -37,6 +38,13 @@ def nll(logits, labels):
     """Mean negative log-likelihood over scored tokens."""
     logps, mask = token_logps(logits, labels)
     return -logps.sum() / mask.sum().clamp(min=1)
+
+
+def weighted_nll(logits, labels, weights):
+    """Token-weighted NLL: sum(w * -log p) over scored tokens / their number. `weights` [B, T] is aligned
+    with `labels` (1 for ordinary tokens), so a weight above 1 adds loss without changing the scale."""
+    logps, mask = token_logps(logits, labels)
+    return -(logps * weights[:, 1:].to(logps.dtype)).sum() / mask.sum().clamp(min=1)
 
 
 def dpo(policy_chosen, policy_rejected, ref_chosen, ref_rejected, beta):

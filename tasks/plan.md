@@ -242,3 +242,14 @@
 - [x] `STAGES="train eval report"`: 전 조건 seed 777 (12/13 완료). 결과와 가설 판정은 37번 8절: cad+가 최고, SIR은 시작점보다 낮음(H1·H2·H3 기각)
 - [ ] 777 결과를 보고 `SEEDS=911 CONDS="sir dpo" SFT0=no`
 - [ ] 결과로 37번 5절의 가설 판정, 논문 Method·Experiments 초안
+
+## 12/13: CFR (확신도 보정 + 실패→성공 수리) 구현
+
+- 설계: `docs/38-calibrated-failure-repair.md`. 3단계: CAD → 지도 단계(초안 + 확신도, 손상된 초안의 수리) → RLCR 단계.
+- [x] `src/sook/lm/cfr.py`: 손상(자기 초안·지름길·상대 세계·마스크), 재검토 표시, 수리 프롬프트, 확신도 목표, RLCR 보상, 보정·수리 지표
+- [x] `src/sook/lm/drafts.py`, `Generator.sample`: cad r17 자기 초안 K=4 (temperature 0.7)
+- [x] `train.py`: conf, repair, cfr-sup, cfr-nopen, cfr-noown(2단계), cfr, rlcr-only(3단계)
+- [x] `evaluate.py`: 선택적 수리 추론(τ=0.5, sweep 0.7·0.9), ECE·Brier·AURC, p·r·b·s, 편집률, CFR 표
+- [x] run.sh: 2단계 전에 초안 자동 생성, 3단계 시작점 연결
+- [ ] A100: `STAGES="train eval report" CONDS="conf repair cfr-sup cfr rlcr-only cfr-nopen cfr-noown" SFT0=no`
+- [ ] 결과로 38번 5절 H7–H13 판정

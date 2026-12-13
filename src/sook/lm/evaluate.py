@@ -5,6 +5,11 @@
   python -m sook.lm.evaluate --report EVAL/*                            # markdown table
   python -m sook.lm.evaluate --rescore EVAL/*                           # re-score from cached replies (no GPU)
 
+Decoding follows the training condition (`infer` in the run's config.json; --mode overrides): answer;
+confidence (the draft also scores its per-output confidence: ECE, Brier, AURC); repair (every output of the
+draft re-checked once); selective (outputs with confidence below --tau re-checked once; CFR, docs/38).
+Repairs are cached in <split>/repairs.jsonl like replies.
+
 Greedy decoding (vLLM with the LoRA adapter, or transformers). Per split (data/processed/lm/<split>.jsonl):
 
   joint      every queried rule version and outcome right (field: share of outputs right)
@@ -23,6 +28,8 @@ from pathlib import Path
 
 from evaluation import factorial as F
 from evaluation.jtd_llm import answer, last_json
+from sook.lm import cfr as C
+from sook.lm.cfr import outputs_of
 from sook.tracking import progress
 
 SPLITS = ("v2-test_iid", "v2-test_ood_ops", "v2-test_ood_depth", "v2-test_ood_roles", "v2-test_ood_time",
@@ -32,14 +39,6 @@ SPLITS = ("v2-test_iid", "v2-test_ood_ops", "v2-test_ood_depth", "v2-test_ood_ro
 
 def read(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-def outputs_of(obj):
-    pred = answer(obj)
-    out = dict(pred["versions"])
-    for d, v in pred["decisions"].items():
-        out[d] = [v.get("label"), v.get("amount")]
-    return out
 
 
 def score_split(examples, pairs, preds):
@@ -75,10 +74,62 @@ def score_split(examples, pairs, preds):
     return res
 
 
+def detect_mode(args):
+    """How to decode: --mode, else the training condition's `infer` (config.json next to the adapter)."""
+    if args.mode:
+        return args.mode
+    config = Path(args.adapter).parent / "config.json" if args.adapter else None
+    if config is not None and config.exists():
+        return json.loads(config.read_text()).get("objective", {}).get("infer", "answer")
+    return "answer"
+
+
+def cached(store, items, tag, get_generate, max_new_tokens, label):
+    """{id: reply} for [(id, prompt)], cached in `store` under sha(tag + prompt); missing ones generated."""
+    keys = {i: hashlib.sha256((tag + p).encode()).hexdigest()[:16] for i, p in items}
+    found = {r["key"]: r["reply"] for r in read(store)} if store.exists() else {}
+    todo = [(i, p) for i, p in items if keys[i] not in found]
+    if todo:
+        generate = get_generate()
+        with progress(len(todo), label, "case") as bar:
+            texts = generate([p for _, p in todo], max_new_tokens, bar=bar)
+        with store.open("a", encoding="utf-8") as out:
+            for (i, _), t in zip(todo, texts, strict=True):
+                found[keys[i]] = t
+                out.write(json.dumps({"id": i, "key": keys[i], "reply": t}, ensure_ascii=False) + "\n")
+    return {i: found[keys[i]] for i, _ in items}
+
+
+def repair_pass(examples, drafts, draft_out, flags, fetch):
+    """Final reply objects after repairing the flagged outputs (the draft where nothing is flagged or the
+    repair does not parse) and the repair statistics."""
+    items = [(e["id"], C.repair_prompt(e, draft_out[e["id"]], flags[e["id"]])) for e in examples if flags[e["id"]]]
+    fixed = fetch(items)
+    final, unparsed = {}, 0
+    for e in examples:
+        obj = last_json(fixed[e["id"]]) if e["id"] in fixed else None
+        unparsed += e["id"] in fixed and obj is None
+        final[e["id"]] = obj if obj is not None else drafts.get(e["id"])
+    counts = C.repair_counts(examples, draft_out, {i: C.outputs_of(o) for i, o in final.items()}, flags)
+    return final, {"counts": counts, **C.repair_rates(counts), "repaired": len(items), "repair_unparsed": unparsed}
+
+
 def run(args, generate=None):
+    """Decode every split (`detect_mode`): answer | confidence (calibration of the draft's confidence) |
+    repair (every output re-checked) | selective (outputs with confidence below tau re-checked; docs/38)."""
     args.output.mkdir(parents=True, exist_ok=True)
+    mode, taus = detect_mode(args), list(args.tau)
     tag = json.dumps([args.model, args.revision, str(args.adapter) if args.adapter else None, args.max_new_tokens])
-    summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "splits": {}}
+    summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "mode": mode, "tau": taus,
+               "splits": {}}
+    state = {"generate": generate}
+
+    def get_generate():
+        if state["generate"] is None:
+            from sook.llm import Generator
+            state["generate"] = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter)
+        return state["generate"]
+
     for split in args.splits:
         examples = read(args.data / f"{split}.jsonl")
         if args.limit:
@@ -88,40 +139,56 @@ def run(args, generate=None):
         pairs = [p for p in read(args.data / f"pairs-{split}.jsonl") if p["a"] in ids and p["b"] in ids]
         folder = args.output / split
         folder.mkdir(parents=True, exist_ok=True)
-        store, replies = folder / "replies.jsonl", {}
-        keys = {e["id"]: hashlib.sha256((tag + e["prompt"]).encode()).hexdigest()[:16] for e in examples}
-        if store.exists():
-            for r in read(store):
-                if keys.get(r["id"]) == r["key"]:
-                    replies[r["id"]] = r["reply"]
-        todo = [e for e in examples if e["id"] not in replies]
-        if todo:
-            if generate is None:
-                from sook.llm import Generator
-                generate = Generator(args.model, args.revision, args.backend, args.max_model_len, adapter=args.adapter)
-            with progress(len(todo), split, "case") as bar:
-                texts = generate([e["prompt"] for e in todo], args.max_new_tokens, bar=bar)
-            with store.open("a", encoding="utf-8") as out:
-                for e, t in zip(todo, texts, strict=True):
-                    replies[e["id"]] = t
-                    out.write(json.dumps({"id": e["id"], "key": keys[e["id"]], "reply": t}, ensure_ascii=False) + "\n")
-        preds = {i: last_json(t) for i, t in replies.items() if i in ids}
-        res = score_split(examples, pairs, preds)
+        replies = cached(folder / "replies.jsonl", [(e["id"], e["prompt"]) for e in examples], tag, get_generate,
+                         args.max_new_tokens, split)
+        drafts = {i: last_json(t) for i, t in replies.items()}
+        final, extra, flags = drafts, {}, {}
+        conf = {}
+        if mode != "answer":
+            draft_out = {e["id"]: C.outputs_of(drafts.get(e["id"])) for e in examples}
+            conf = {e["id"]: C.confidence_of(drafts.get(e["id"]), e["fields"]) for e in examples}
+            extra["calibration"] = C.calibration([(conf[e["id"]][f], draft_out[e["id"]].get(f) == g)
+                                                  for e in examples for f, g in e["gold"].items()])
+            fetch = lambda items: cached(folder / "repairs.jsonl", items, tag, get_generate,  # noqa: E731
+                                         args.max_new_tokens, f"{split} repair")
+            if mode == "repair":
+                flags = {e["id"]: list(e["fields"]) for e in examples}
+                final, extra["repair"] = repair_pass(examples, drafts, draft_out, flags, fetch)
+            elif mode == "selective":
+                for n, tau in enumerate(taus):
+                    marks = {e["id"]: C.confidence_flags(e["fields"], conf[e["id"]], tau) for e in examples}
+                    objs, stats = repair_pass(examples, drafts, draft_out, marks, fetch)
+                    if n == 0:
+                        final, flags, extra["repair"] = objs, marks, {"tau": tau, **stats}
+                    else:
+                        extra.setdefault("sweep", {})[str(tau)] = {"joint": score_split(examples, pairs, objs)["joint"],
+                                                                   **stats}
+        res = score_split(examples, pairs, final)
+        if mode != "answer":
+            d = score_split(examples, pairs, drafts)
+            res["draft"] = {k: d[k] for k in ("joint", "field", "tcc", "unparsed")}
+        res.update(extra)
         with (folder / "predictions.jsonl").open("w", encoding="utf-8") as out:
             for e in examples:
-                out.write(json.dumps({"case_id": e["case_id"], "id": e["id"], "prediction": answer(preds.get(e["id"])),
-                                      "impact": (preds.get(e["id"]) or {}).get("impact")}, ensure_ascii=False) + "\n")
+                row = {"case_id": e["case_id"], "id": e["id"], "prediction": answer(final.get(e["id"])),
+                       "impact": (final.get(e["id"]) or {}).get("impact")}
+                if mode != "answer":
+                    row.update(draft=answer(drafts.get(e["id"])), confidence=conf[e["id"]], flags=flags.get(e["id"]))
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
         if split.startswith("f-"):
             cases = read(args.factorial / f"{split[2:]}.jsonl")
             keep = {e["case_id"] for e in examples}
             cases = [c for c in cases if c["case_id"] in keep]
-            by_case = {e["case_id"]: answer(preds.get(e["id"])) for e in examples}
+            by_case = {e["case_id"]: answer(final.get(e["id"])) for e in examples}
             res["factorial"] = F.summarize(F.rows(cases, by_case))
         (folder / "metrics.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         summary["splits"][split] = res
         fac = res.get("factorial", {})
         print(f"{split}: joint {res['joint']:.3f}, TCC {res['tcc'] if res['tcc'] is None else round(res['tcc'], 3)}, "
-              f"PIR {res['pir']}, NSR {res['nsr']}" + (f", I {fac['interaction']['rate']:+.3f}" if fac else ""), flush=True)
+              f"PIR {res['pir']}, NSR {res['nsr']}" + (f", I {fac['interaction']['rate']:+.3f}" if fac else "")
+              + (f", draft {res['draft']['joint']:.3f}" if "draft" in res else "")
+              + (f", ECE {res['calibration']['ece']:.3f}" if res.get("calibration", {}).get("ece") is not None else ""),
+              flush=True)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 
@@ -155,6 +222,42 @@ def report(runs):
     return "\n".join(lines)
 
 
+def report_cfr(runs):
+    """Draft vs final accuracy, calibration of the draft's confidence and the repair rates (docs/38 3.1),
+    for runs decoded with confidence; empty when there are none."""
+    cols = ("mode", "draft f IID", "f IID", "draft f OOD", "f OOD", "ECE", "Brier", "AURC", "flagged", "flag recall",
+            "p", "r", "b", "s", "edit")
+    lines = ["| run | " + " | ".join(cols) + " |", "|---|---|" + "---:|" * (len(cols) - 1)]
+    pct = lambda v: "-" if v is None else f"{100 * v:.1f}"  # noqa: E731
+    num = lambda v: "-" if v is None else f"{v:.3f}"  # noqa: E731
+    found = False
+    for run_dir in runs:
+        path = run_dir / "summary.json"
+        if not path.exists():
+            continue
+        summary = json.loads(path.read_text())
+        s = summary["splits"]
+        if not any("calibration" in v for v in s.values()):
+            continue
+        found = True
+        f_ood = [k for k in s if k.startswith("f-test_ood")]
+        draft = lambda k: s.get(k, {}).get("draft", {}).get("joint")  # noqa: E731
+        cal = [v["calibration"] for v in s.values() if "calibration" in v]
+        pooled = {}
+        for v in s.values():
+            for k, n in v.get("repair", {}).get("counts", {}).items():
+                pooled[k] = pooled.get(k, 0) + n
+        rates = C.repair_rates(pooled) if pooled else {}
+        row = [summary.get("mode", "-"), pct(draft("f-test")), pct(s.get("f-test", {}).get("joint")),
+               pct(_mean([draft(k) for k in f_ood])), pct(_mean([s[k]["joint"] for k in f_ood])),
+               num(_mean([c["ece"] for c in cal])), num(_mean([c["brier"] for c in cal])),
+               num(_mean([c["aurc"] for c in cal])), pct(rates.get("flag_rate")), pct(rates.get("flag_recall")),
+               pct(rates.get("p")), pct(rates.get("r")), pct(rates.get("b")), pct(rates.get("s")),
+               pct(rates.get("edit_rate"))]
+        lines.append(f"| {run_dir.name} | " + " | ".join(row) + " |")
+    return "\n".join(lines) if found else ""
+
+
 def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--model", default="Qwen/Qwen3-8B")
@@ -167,6 +270,10 @@ def parse(argv=None):
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--max-new-tokens", type=int, default=512)
     p.add_argument("--limit", type=int, help="first N families per split")
+    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective"),
+                   help="decoding (default: the training condition's, from config.json next to the adapter)")
+    p.add_argument("--tau", type=float, nargs="+", default=[0.5],
+                   help="selective mode: re-check outputs with confidence below tau; extra values are a sweep")
     p.add_argument("--output", type=Path)
     p.add_argument("--report", type=Path, nargs="+")
     p.add_argument("--rescore", type=Path, nargs="+", help="eval folders to re-score from their cached replies")
@@ -185,6 +292,7 @@ def rescore(args):
         done = json.loads((folder / "summary.json").read_text())
         args.model, args.output = done["model"], folder
         args.adapter = Path(done["adapter"]) if done["adapter"] else None
+        args.mode, args.tau = done.get("mode", "answer"), done.get("tau") or [0.5]
         run(args, generate=cached_only)
 
 
@@ -192,6 +300,11 @@ if __name__ == "__main__":
     a = parse()
     if a.report:
         print(report(a.report))
+        cfr_table = report_cfr(a.report)
+        if cfr_table:
+            print("\n## Confidence and repair (draft vs final; p, r: draft and repaired accuracy of flagged outputs; "
+                  "b: unflagged right outputs broken; s: unflagged wrong outputs fixed)\n")
+            print(cfr_table)
     elif a.rescore:
         rescore(a)
     else:
