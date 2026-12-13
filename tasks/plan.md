@@ -253,3 +253,14 @@
 - [x] run.sh: 2단계 전에 초안 자동 생성, 3단계 시작점 연결
 - [ ] A100: `STAGES="train eval report" CONDS="conf repair cfr-sup cfr rlcr-only cfr-nopen cfr-noown" SFT0=no`
 - [ ] 결과로 38번 5절 H7–H13 판정
+
+## 12/14: 실험 계획 확정 (docs/40)
+
+- 결정: 방법 논문, OpenRouter API 모델(학습 없음), Llama-3.1-8B-Instruct, guided는 부록, ablation 별도 계획
+- [x] OpenRouter 백엔드 (`Generator(backend="openrouter")`, `--backend openrouter --api-extra`), run.sh `api` 단계, `scripts/api_cost.py`
+- [x] 평가·진단 답을 256개마다 저장 (API 실패 시 손실 최소화)
+- [ ] CFR seed 777 판정 → 40번 3절 개선안 하나 선택
+- [ ] API 모델 선정·가격 확인 → `STAGES="api report"`
+- [ ] Llama-3.1-8B-Instruct: HF 접근 승인 확인, base 진단 → cad, cad+, 최종 방법
+- [ ] 새 f-test 생성 (생성기 seed 변경), 최종 평가 1회
+- [ ] ablation A1–A5(진행 중), C1·C2, D1(생성기 표기 옵션 구현)
