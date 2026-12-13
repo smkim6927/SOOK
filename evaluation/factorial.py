@@ -99,10 +99,18 @@ def summarize(fam_rows):
     res["interaction"] = {"rate": _inter(fam_rows), "ci": ci(_inter)}
     for k in ("revise_T0", "preserve_T0", "revise_T1", "preserve_T1", "leaked"):
         res[k] = {"rate": _frac(fam_rows, k), "ci": ci(lambda s, k=k: _frac(s, k))}
-    before = [r for r in fam_rows if not r["after"]]
-    after = [r for r in fam_rows if r["after"]]
-    res["E_C11_before"] = {"rate": _err(before, "C11")}
-    res["E_C11_after"] = {"rate": _err(after, "C11")}
+    # The correction's own timing. In "after" families C1 is logged after K, so C11 and C10 have the same gold
+    # and differ only by a correction the query must not see: E_C11 - E_C10 there is pure leakage. In
+    # "before" families the correction applies under the cutoff.
+    for half, keep in (("before", False), ("after", True)):
+        part = [r for r in fam_rows if r["after"] == keep]
+        ci_part = lambda f, part=part: cluster_bootstrap(part, f, unit="family", draws=1000) if len(part) > 1 else None  # noqa: E731
+        for c in ("C10", "C11"):
+            res[f"E_{c}_{half}"] = {"rate": _err(part, c), "ci": ci_part(lambda s, c=c: _err(s, c))}
+        diff = lambda s: None if not s else _err(s, "C11") - _err(s, "C10")  # noqa: E731
+        res[f"leak_effect" if keep else "apply_cost"] = {"rate": diff(part), "ci": ci_part(diff)}
+    res["revise_cost"] = {"rate": None if not fam_rows else _err(fam_rows, "C01") - _err(fam_rows, "C00"),
+                          "ci": ci(lambda s: _err(s, "C01") - _err(s, "C00"))}
     return res
 
 
@@ -130,12 +138,16 @@ def _pct(cell, signed=False):
     return out + (f" [{100 * cell['ci'][0]:.1f}, {100 * cell['ci'][1]:.1f}]" if cell.get("ci") else "")
 
 
+SIGNED = ("interaction", "revise_cost", "apply_cost", "leak_effect")
+
+
 def table(results):
-    cols = ("E_C00", "E_C01", "E_C10", "E_C11", "interaction", "revise_T1", "preserve_T1", "leaked")
+    cols = ("E_C00", "E_C01", "E_C10", "E_C11", "interaction", "revise_cost", "apply_cost", "leak_effect",
+            "revise_T1", "preserve_T1", "leaked")
     lines = ["| run / condition / split | families | " + " | ".join(cols) + " |", "|---|---:|" + "---:|" * len(cols)]
     for name, r in results.items():
         lines.append(f"| {name} | {r['families']} | " +
-                     " | ".join(_pct(r[c], c == "interaction") for c in cols) + " |")
+                     " | ".join(_pct(r[c], c in SIGNED) if c in r else "-" for c in cols) + " |")
     return "\n".join(lines)
 
 

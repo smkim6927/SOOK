@@ -53,6 +53,7 @@ class AnalysisTests(unittest.TestCase):
         r = A.summarize(A.rows(self.cases, preds))
         self.assertEqual([r[f"E_{c}"]["rate"] for c in A.CELLS], [0, 0, 0, 0])
         self.assertEqual(r["interaction"]["rate"], 0)
+        self.assertEqual((r["leak_effect"]["rate"], r["apply_cost"]["rate"], r["revise_cost"]["rate"]), (0, 0, 0))
         self.assertEqual((r["revise_T1"]["rate"] or 1, r["preserve_T1"]["rate"], r["leaked"]["rate"]), (1, 1, 0))
 
     def test_cutoff_blind(self):
@@ -61,6 +62,13 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(r["E_C10"]["rate"], 1.0)  # the cutoff always matters in T=1
         self.assertGreater(r["leaked"]["rate"], 0.5)  # applies corrections logged after the cutoff
         self.assertLess(r["E_C00"]["rate"], r["E_C10"]["rate"])
+
+    def test_correction_blind(self):
+        # ignoring corrections never leaks (same gold in after families) but fails every applied correction
+        preds = {c["case_id"]: predict(c, "stale") for c in self.cases}
+        r = A.summarize(A.rows(self.cases, preds))
+        self.assertEqual(r["leak_effect"]["rate"], 0)
+        self.assertEqual((r["apply_cost"]["rate"], r["revise_cost"]["rate"]), (1, 1))
 
 
 class SolvePromptTests(unittest.TestCase):

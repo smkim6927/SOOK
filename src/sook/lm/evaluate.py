@@ -3,6 +3,7 @@
   python -m sook.lm.evaluate --adapter RUNS/sir-s777/adapter --output EVAL/sir-s777 [--splits ...] [--limit N]
   python -m sook.lm.evaluate --output EVAL/base-8b                      # the base model, same prompt
   python -m sook.lm.evaluate --report EVAL/*                            # markdown table
+  python -m sook.lm.evaluate --rescore EVAL/*                           # re-score from cached replies (no GPU)
 
 Greedy decoding (vLLM with the LoRA adapter, or transformers). Per split (data/processed/lm/<split>.jsonl):
 
@@ -131,7 +132,7 @@ def _mean(values):
 
 def report(runs):
     cols = ("v2 IID joint", "v2 OOD joint", "f IID joint", "f OOD joint", "TCC", "PIR", "NSR", "revise", "preserve",
-            "I (f IID)", "leaked (f)")
+            "I (f IID)", "leak effect (f IID)", "leaked (f)")
     lines = ["| run | " + " | ".join(cols) + " |", "|---|" + "---:|" * len(cols)]
     pct = lambda v, signed=False: "-" if v is None else (f"{100 * v:+.1f}" if signed else f"{100 * v:.1f}")  # noqa: E731
     for run_dir in runs:
@@ -148,7 +149,8 @@ def report(runs):
                pct(_mean(f_ood)), pct(_mean([v["tcc"] for v in everything])), pct(_mean([v["pir"] for v in everything])),
                pct(_mean([v["nsr"] for v in everything])), pct(_mean([v["revise"] for v in everything])),
                pct(_mean([v["preserve"] for v in everything])),
-               pct(fac.get("interaction", {}).get("rate"), True), pct(leaked)]
+               pct(fac.get("interaction", {}).get("rate"), True), pct(fac.get("leak_effect", {}).get("rate"), True),
+               pct(leaked)]
         lines.append(f"| {run_dir.name} | " + " | ".join(row) + " |")
     return "\n".join(lines)
 
@@ -167,15 +169,30 @@ def parse(argv=None):
     p.add_argument("--limit", type=int, help="first N families per split")
     p.add_argument("--output", type=Path)
     p.add_argument("--report", type=Path, nargs="+")
+    p.add_argument("--rescore", type=Path, nargs="+", help="eval folders to re-score from their cached replies")
     args = p.parse_args(argv)
-    if not args.report and not args.output:
-        p.error("--output is required unless --report is given")
+    if not args.report and not args.rescore and not args.output:
+        p.error("--output is required unless --report or --rescore is given")
     return args
+
+
+def rescore(args):
+    """Recompute every metric of finished eval folders from their replies; never generates."""
+    def cached_only(prompts, *_, **__):
+        raise RuntimeError(f"{len(prompts)} replies are not cached; run the eval stage instead")
+
+    for folder in args.rescore:
+        done = json.loads((folder / "summary.json").read_text())
+        args.model, args.output = done["model"], folder
+        args.adapter = Path(done["adapter"]) if done["adapter"] else None
+        run(args, generate=cached_only)
 
 
 if __name__ == "__main__":
     a = parse()
     if a.report:
         print(report(a.report))
+    elif a.rescore:
+        rescore(a)
     else:
         run(a)

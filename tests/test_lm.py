@@ -101,6 +101,30 @@ class EvaluateTests(unittest.TestCase):
             self.assertLess(r["tcc"], 1)
 
 
+    def test_rescore_uses_cache_only(self):
+        from sook.lm import evaluate as E
+        ex, pairs = tiny_examples()
+        v2 = [e for e in ex if e["source"] == "v2"]
+        ids = {e["id"] for e in v2}
+        with tempfile.TemporaryDirectory() as tmp:
+            data, out = Path(tmp) / "data", Path(tmp) / "eval" / "run-s1"
+            data.mkdir()
+            (data / "v2-test_iid.jsonl").write_text("".join(json.dumps(e) + "\n" for e in v2))
+            (data / "pairs-v2-test_iid.jsonl").write_text(
+                "".join(json.dumps(p) + "\n" for p in pairs if p["a"] in ids))
+            by_prompt = {e["prompt"]: T.response(e, "answer") for e in v2}
+            args = E.parse(["--data", str(data), "--splits", "v2-test_iid", "--output", str(out),
+                            "--adapter", "runs/x/adapter"])
+            E.run(args, generate=lambda prompts, *_, **__: [by_prompt[q] for q in prompts])
+            first = json.loads((out / "summary.json").read_text())
+            self.assertEqual(first["splits"]["v2-test_iid"]["joint"], 1)
+            E.rescore(E.parse(["--data", str(data), "--splits", "v2-test_iid", "--rescore", str(out)]))
+            self.assertEqual(json.loads((out / "summary.json").read_text()), first)
+            (out / "v2-test_iid" / "replies.jsonl").write_text("")  # nothing cached: must not generate
+            with self.assertRaises(RuntimeError):
+                E.rescore(E.parse(["--data", str(data), "--splits", "v2-test_iid", "--rescore", str(out)]))
+
+
 class RankTests(unittest.TestCase):
     def test_qwen3_8b(self):
         cfg = type("C", (), {"hidden_size": 4096, "intermediate_size": 12288, "num_hidden_layers": 36,
