@@ -79,7 +79,8 @@ CONDITIONS = {
                       own=False, gamma=1.0, infer="selective"),
     "cfr": dict(stage=3, objective="rlcr", target="answer", infer="selective"),
     # scope, then answer (docs/44): list the records the cutoff excludes, answer the case rewritten without them
-    "view": dict(stage=2, objective="view", target="answer", infer="view"),
+    "view": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=False),
+    "view-cut": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=True),  # cutoff line kept
     "rlcr-only": dict(stage=3, objective="rlcr", target="answer", infer="confidence"),
 }
 SAMPLED = ("grpo", "rlcr")  # objectives trained on sampled answers, one example per unit
@@ -408,7 +409,7 @@ def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
     return total
 
 
-def view_loss(model, enc, a, b, inputs, device, log):
+def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False):
     """Scope-then-answer NLL of a pair: per world with a cutoff, the scope list and the answer on the case
     rewritten as known (the gold rewrite); per world without one, the answer on the usual prompt."""
     from sook.lm import objectives as O
@@ -418,7 +419,7 @@ def view_loss(model, enc, a, b, inputs, device, log):
         data = inputs[w["id"]]
         rows = [(w["prompt"], response(w, "answer"))]
         if V.cutoff(data) is not None:
-            rows = [(V.view_prompt(data, V.late_records(data)), response(w, "answer")),
+            rows = [(V.view_prompt(data, V.late_records(data), keep_cutoff=keep_cutoff), response(w, "answer")),
                     (V.scope_prompt(data), V.scope_target(data))]
         _, logits, batch, _ = logps(model, enc, rows, device)
         labels = batch.labels[:, -batch.keep:]
@@ -436,7 +437,7 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
     kind, ref_id = unit
     if cfg.get("objective") == "view":
         p = pairs[ref_id]
-        return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log)
+        return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, cfg.get("keep_cutoff", False))
     if kind == "cfr":
         p = pairs[ref_id]
         return cfr_loss(cfg, args, model, enc, p, ex[p["a"]], ex[p["b"]], drafts or {}, rng, device, log)

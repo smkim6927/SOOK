@@ -143,12 +143,23 @@ def view_prompts(args, split, examples, folder, tag, get_generate, mode):
     else:
         late = dict(gold)
     prompts, fallback = {e["id"]: e["prompt"] for e in examples}, 0
+    keep = keep_cutoff(args)
     for e in cut:
-        p = V.view_prompt(inputs[e["id"]], late[e["id"]] or [])
+        p = V.view_prompt(inputs[e["id"]], late[e["id"]] or [], keep_cutoff=keep)
         fallback += p is None
         prompts[e["id"]] = p or e["prompt"]
     stats = V.scope_score([(late[i], gold[i]) for i in gold])
-    return prompts, {**stats, "fallback": fallback}
+    return prompts, {**stats, "fallback": fallback, "keep_cutoff": keep}
+
+
+def keep_cutoff(args):
+    """Whether the rewritten case keeps its cutoff line: --keep-cutoff, else the training condition's setting."""
+    if args.keep_cutoff is not None:
+        return args.keep_cutoff
+    config = Path(args.adapter).parent / "config.json" if args.adapter else None
+    if config is not None and config.exists():
+        return bool(json.loads(config.read_text()).get("objective", {}).get("keep_cutoff", False))
+    return False
 
 
 def leak_flags(examples, cases, draft_out, conf, flags, final):
@@ -187,6 +198,7 @@ def run(args, generate=None):
     mode, taus = detect_mode(args), list(args.tau)
     tag = args.tag or cache_tag(args)
     summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "tag": tag, "mode": mode,
+               "keep_cutoff": keep_cutoff(args) if mode in ("view", "view-oracle") else None,
                "tau": taus,
                "splits": {}}
     state = {"generate": generate}
@@ -364,6 +376,8 @@ def parse(argv=None):
     p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "view", "view-oracle"),
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
+    p.add_argument("--keep-cutoff", action=argparse.BooleanOptionalAction, default=None,
+                   help="view modes: keep the cutoff line in the rewritten case (default: the condition's setting)")
     p.add_argument("--tau", type=float, nargs="+", default=[0.5],
                    help="selective mode: re-check outputs with confidence below tau; extra values are a sweep")
     p.add_argument("--output", type=Path)
@@ -388,7 +402,7 @@ def report_view(runs):
         sc = [v["scope"] for v in done["splits"].values() if v.get("scope", {}).get("cases")]
         n = sum(x["cases"] for x in sc)
         w = lambda k: sum((x[k] or 0) * x["cases"] for x in sc) / n if n else None  # noqa: E731
-        lines.append(f"| {Path(run_dir).name} | {done['mode']} | {n} | {pct(w('exact'))} | {pct(w('precision'))} | "
+        lines.append(f"| {Path(run_dir).name} | {done['mode']}{' (cutoff kept)' if done.get('keep_cutoff') else ''} | {n} | {pct(w('exact'))} | {pct(w('precision'))} | "
                      f"{pct(w('recall'))} | {pct(w('unparsed'))} | {sum(x['fallback'] for x in sc)} |")
     if not lines:
         return ""
@@ -406,6 +420,7 @@ def rescore(args):
         args.model, args.output = done["model"], folder
         args.adapter = Path(done["adapter"]) if done["adapter"] else None
         args.mode, args.tau = done.get("mode", "answer"), done.get("tau") or [0.5]
+        args.keep_cutoff = done.get("keep_cutoff")
         # the tag the replies were cached under (folders from before the tag was stored: the old formula)
         args.tag = done.get("tag") or json.dumps([done["model"], args.revision, done["adapter"], args.max_new_tokens])
         run(args, generate=cached_only)

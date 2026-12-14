@@ -24,6 +24,10 @@ class ViewTests(unittest.TestCase):
             self.assertIsNone(V.cutoff(view))
             self.assertEqual(outputs(resolve(view, None)), outputs(resolve(d, V.cutoff(d))))
             self.assertIsNotNone(V.view_prompt(d, V.late_records(d)))
+            kept = V.as_known(d, V.late_records(d), keep_cutoff=True)  # the cutoff then excludes nothing more
+            self.assertEqual(V.cutoff(kept), V.cutoff(d))
+            self.assertEqual(outputs(resolve(kept, V.cutoff(d))), outputs(resolve(d, V.cutoff(d))))
+            self.assertIn(V.cutoff(d), V.view_prompt(d, V.late_records(d), keep_cutoff=True))
         self.assertGreater(n, 10)
 
     def test_leak_cells_meet(self):
@@ -31,8 +35,9 @@ class ViewTests(unittest.TestCase):
         same case: the leaked correction is gone."""
         for c11 in [c for c in self.cases() if c["variant"] == "C11" and c["factors"]["factorial"]["after_cutoff"]]:
             c10 = next(c for c in self.cases() if c["family_id"] == c11["family_id"] and c["variant"] == "C10")
-            a, b = (V.view_prompt(x["input"], V.late_records(x["input"])) for x in (c11, c10))
-            self.assertEqual(a, b)
+            for keep in (False, True):
+                a, b = (V.view_prompt(x["input"], V.late_records(x["input"]), keep_cutoff=keep) for x in (c11, c10))
+                self.assertEqual(a, b)
 
     def test_scope_io(self):
         d = next(c["input"] for c in self.cases() if V.cutoff(c["input"]) is not None)

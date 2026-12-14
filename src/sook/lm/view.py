@@ -45,16 +45,17 @@ def late_records(data):
     return sorted(ids, key=key)
 
 
-def as_known(data, late):
-    """The case without the records in `late` and without a cutoff: their corrections and versions removed,
-    their events' dates unknown. With `late_records(data)` the resolver gives the same answer."""
+def as_known(data, late, keep_cutoff=False):
+    """The case without the records in `late`: their corrections and versions removed, their events' dates
+    unknown, and no cutoff (or the same cutoff with `keep_cutoff`, which then excludes nothing more). With
+    `late_records(data)` the resolver gives the same answer either way."""
     late = set(late)
     d = copy.deepcopy(data)
     d["events"] = [{**e, "date": None} if e["id"] in late else e for e in d["events"]]
     for r in d["rules"]:
         r["versions"] = [v for v in r["versions"] if v["id"] not in late]
     d["corrections"] = [c for c in d["corrections"] if c["id"] not in late]
-    d["question"] = {**d["question"], "known_at": None,
+    d["question"] = {**d["question"], "known_at": d["question"]["known_at"] if keep_cutoff else None,
                      "corrections": [c for c in d["question"]["corrections"] if c not in late]}
     return d
 
@@ -67,11 +68,11 @@ def scope_target(data):
     return json.dumps({"late": late_records(data)}, ensure_ascii=False, separators=(", ", ": "))
 
 
-def view_prompt(data, late, lang="en"):
+def view_prompt(data, late, lang="en", keep_cutoff=False):
     """The answer prompt on the case as known; None when the rewrite cannot be rendered (e.g. a predicted
     list removes every version of a rule), so the caller falls back to the original prompt."""
     try:
-        return instruction(lang) + "\n\n" + render(as_known(data, late), lang, "neutral")
+        return instruction(lang) + "\n\n" + render(as_known(data, late, keep_cutoff), lang, "neutral")
     except (KeyError, ValueError, IndexError, TypeError):
         return None
 
