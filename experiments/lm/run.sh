@@ -7,7 +7,10 @@
 #                                                                       # main comparison, one more seed
 #   STAGES="train eval report" CONDS="conf repair cfr-sup cfr rlcr-only cfr-nopen cfr-noown" SFT0=no \
 #       sh experiments/lm/run.sh                                        # calibrated failure repair (docs/38)
-# Two Python environments:
+# Two machines (docs/40 section 7): the GPU server runs every stage but api; a machine that can reach
+# OpenRouter runs `data` and `api` with any Python >= 3.11 and no packages (PY_EVAL=$(command -v python3)),
+# and its run folders' summary.json, config.json and metrics.json are copied back before `report`.
+# Two Python environments on the GPU server:
 #   PY_EVAL   vLLM + transformers (generation; default ./.venv-bench/bin/python)
 #   PY_TRAIN  training (default ./.venv-lm/bin/python): the bench env's torch and transformers plus
 #             peft and accelerate, built by `sh scripts/setup_train_env.sh`
@@ -66,8 +69,12 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
     case $stage in
     data)
         need "$PY_EVAL" PY_EVAL
+        [ -s data/processed/jtd-v2/manifest.json ] || "$PY_EVAL" scripts/build_jtd.py --release 2
         [ -s data/processed/jtd-factorial/manifest.json ] || "$PY_EVAL" scripts/build_jtd_factorial.py
         [ -s data/processed/lm/manifest.json ] || "$PY_EVAL" -m sook.lm.data
+        # the same code builds the same bytes on every machine: compare these lines across machines
+        "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \
+            data/processed/jtd-v2/manifest.json data/processed/jtd-factorial/manifest.json data/processed/lm/manifest.json
         ;;
     diag)
         need "$PY_EVAL" PY_EVAL
@@ -158,6 +165,8 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         need "$PY_EVAL" PY_EVAL
         [ -n "${OPENROUTER_API_KEY:-}" ] || { echo "export OPENROUTER_API_KEY in this shell first"; exit 1; }
         [ -n "${API_MODELS:-}" ] || { echo "set API_MODELS to OpenRouter model ids"; exit 1; }
+        [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
+        "$PY_EVAL" scripts/fetch_external.py --datasets exante beliefr alter
         for m in $API_MODELS; do
             name=$(echo "$m" | tr '/:' '__')
             "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \

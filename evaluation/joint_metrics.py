@@ -151,7 +151,8 @@ def by_factor(rows, factor, field="joint"):
 
 
 def cluster_bootstrap(rows, statistic, *, unit="family_id", draws=1000, seed=911):
-    """Seeded 95% percentile interval of `statistic(rows)` resampling whole units (families by default)."""
+    """Seeded 95% percentile interval of `statistic(rows)` resampling whole units (families by default);
+    None when the statistic is undefined on almost every resample."""
     clusters = defaultdict(list)
     for r in rows:
         clusters[r[unit]].append(r)
@@ -163,5 +164,7 @@ def cluster_bootstrap(rows, statistic, *, unit="family_id", draws=1000, seed=911
         value = statistic(sample)
         if value is not None:
             values.append(value)
+    if len(values) < 2:  # the statistic is undefined on (almost) every resample, e.g. no family of that kind
+        return None
     cuts = quantiles(values, n=40, method="inclusive")
     return cuts[0], cuts[-1]

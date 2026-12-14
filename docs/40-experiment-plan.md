@@ -126,19 +126,84 @@ D1–D3은 프롬프트만 바꾸는 평가라 GPU가 적게 든다(각 30–60�
 
 ## 5. 일정 (12/14–1/4)
 
-| 날짜 | GPU | API·CPU | 집필 |
+두 곳에서 병렬로 돌린다(7절). HPC는 학습과 로컬 추론, 연구실 서버는 API 평가만 맡는다.
+
+| 날짜 | HPC (GPU: 학습·로컬 추론) | 연구실 서버 (OpenRouter API) | 집필 |
 |---|---|---|---|
-| 12/14 | CFR seed 777 마무리 → 재채점, goldnll | API 모델 선정·가격 확인, 1.1 시작 | CFR 판정, 3절 개선안 선택 |
-| 12/15–16 | CFR v2 구현·dev 확인, Llama 진단(base) | 1.1 완료, D1 생성기 옵션 | 서론·문제 정의 |
-| 12/16–18 | 새 f-test 생성, 최종 방법·cad+ seed 911 | | 진단 절 |
-| 12/18–20 | Llama cad·cad+·최종 방법 | | 방법 절 |
-| 12/20–22 | 세 번째 seed, C1·C2, 외부 진단(P7), TCFT | | 실험 절 |
-| 12/22–26 | B1·B2, D1·D2, 남은 것 | | 분석 절 |
+| 12/14 | CFR seed 777 마무리 → 재채점, goldnll | clone, `data` 단계와 해시 대조, 모델 선정·가격 확인, 5 family 시험 실행 | CFR 판정, 3절 개선안 선택 |
+| 12/15–16 | CFR v2 구현·dev 확인, Llama 진단(base) | 1.1 본 실행(모델 4개, 12 split + 외부 진단) | 서론·문제 정의 |
+| 12/16–18 | 새 f-test 생성, 최종 방법·cad+ seed 911 | 새 f-test를 같은 코드로 만들어 해시 대조 → API 모델로 평가 | 진단 절 |
+| 12/18–20 | Llama cad·cad+·최종 방법 | D1 생성기 옵션이 준비되면 API 모델 1개로 D1 | 방법 절 |
+| 12/20–22 | 세 번째 seed, C1·C2, 외부 진단(P7), TCFT | (부록) reasoning-on 1개 | 실험 절 |
+| 12/22–26 | B1·B2, D1·D2(cad+), 남은 것 | 남은 API 재시도 | 분석 절 |
+| 12/26 | API 집계 파일을 HPC로 옮겨 `report` | 집계 파일 넘김 | |
 | 12/27 | 그림·표 동결 | | |
 | 12/28–1/4 | — | | 집필 완성, Limitations, 체크리스트, 부록 |
 
 ## 6. 실행 메모
 - **API 키:** 서버 셸에서만 `export OPENROUTER_API_KEY=...`로 넣는다. 파일·채팅·저장소에 쓰지 않는다. 사용량과 비용은 평가 결과의 `summary.json`(`api_usage`)에 남는다.
-- **API 실행:** `API_MODELS="<id> <id>" API_EXTRA='{"reasoning": {"enabled": false}}' STAGES="api report" sh experiments/lm/run.sh`
+- **API 실행:** 연구실 서버에서만 한다(7.2절).
 - **가격 확인:** `python scripts/api_cost.py --find <문자열>` → `python scripts/api_cost.py --model <id> ...`
-- **`git pull`은 현재 CFR 작업이 끝난 뒤에 한다.** 실행 중인 `run.sh`가 바뀌면 sh가 스크립트를 잘못 읽을 수 있다.
+- **HPC의 `git pull`은 현재 CFR 작업이 끝난 뒤에 한다.** 실행 중인 `run.sh`가 바뀌면 sh가 스크립트를 잘못 읽을 수 있다.
+
+## 7. 실행 환경 분리: HPC와 연구실 서버 (12/14)
+
+HPC에서는 OpenRouter에 접속할 수 없다. 그래서 GPU가 필요한 일은 모두 HPC에서, API 호출은 모두 연구실 서버에서 한다. 두 곳은 같은 커밋의 코드로 같은 데이터를 만들고, 연구실 서버는 집계 파일만 HPC로 넘긴다.
+
+### 7.1 역할
+
+| | HPC | 연구실 서버 |
+|---|---|---|
+| 하는 일 | 학습 전부(CFR, Llama, seed, ablation A·B·C), 학습 모델과 base 모델 평가(vLLM), 외부 진단(base·학습 모델), goldnll, D1–D3(cad+), 최종 `report` | API 모델의 12 split 평가와 외부 진단, 새 f-test의 API 평가, D1(API 모델 1개), API 결과 재채점 |
+| run.sh 단계 | `data diag factorial atoke train eval goldnll report` | `data api` |
+| Python | `.venv-bench`(vLLM), `.venv-lm`(학습) | Python 3.11 이상이면 된다. 패키지가 없어도 된다(표준 라이브러리만 씀). `tqdm`은 진행 막대용으로 선택 |
+| GPU | 필요 | 필요 없음 |
+| 네트워크 | Hugging Face(모델 내려받기), W&B | OpenRouter, GitHub(공개 데이터 내려받기) |
+| 비밀값 | `HF_TOKEN`(Llama gated), W&B 키 | `OPENROUTER_API_KEY`(셸에서만 export) |
+
+- 12/14 확인: 패키지를 하나도 깔지 않은 Python 3.13 venv에서 `data` 단계와 `api` 단계 전체(12 split, ExAnte, Belief-R, ALTER 3조건, 약 16.5k 요청)가 로컬 가짜 서버를 상대로 끝까지 돈다(2분 37초). 이때 `WANDB_MODE=disabled`가 필요하다. run.sh가 `WANDB_PROJECT`를 기본으로 켜서, wandb가 없으면 외부 진단이 멈춘다.
+- HPC가 Hugging Face에 직접 닿지 않으면, Llama 가중치를 연구실 서버에서 내려받아 HPC로 옮기고 `HF_HUB_OFFLINE=1`로 돌린다.
+
+### 7.2 연구실 서버 절차
+
+```sh
+git clone -b feature/diagnose-and-train https://github.com/smkim6927/SOOK.git sook && cd sook
+python3 --version                          # 3.11 이상
+export PY_EVAL=$(command -v python3) WANDB_MODE=disabled
+STAGES=data sh experiments/lm/run.sh       # 약 2분. 마지막 세 줄의 해시를 HPC와 대조
+export OPENROUTER_API_KEY=...              # 셸에서만
+$PY_EVAL scripts/api_cost.py --find llama-3.1-70b
+# 시험 실행(모델마다 5 family): 출력 형식과 reasoning 끄기가 먹는지 본다
+PYTHONPATH=src:. $PY_EVAL -m sook.lm.evaluate --backend openrouter --model <id> \
+    --api-extra '{"reasoning": {"enabled": false}}' --limit 5 --output experiments/runs/api-pilot/<name>
+# 본 실행: tmux 안에서. 256 요청마다 저장하므로 끊겨도 다시 실행하면 이어서 한다
+API_MODELS="<id> <id> <id> <id>" API_EXTRA='{"reasoning": {"enabled": false}}' STAGES=api sh experiments/lm/run.sh
+```
+
+- 해시 기준값(커밋 1494646, 생성기 코드는 c656187과 같음): `jtd-v2 2d156430e6c4`, `jtd-factorial 9943f3fdfec9`, `lm 6ee00b5e5a4d`. HPC의 `data/processed/*/manifest.json`과 다르면 API 결과를 학습 모델과 한 표에 넣지 않는다.
+- 연구실 서버는 지금 바로 최신 커밋을 받아도 된다. HPC의 CFR 작업과 무관하다. 평가 프롬프트를 만드는 코드도 c656187 이후 바뀌지 않았다.
+
+### 7.3 결과 넘기기 (연구실 서버 → HPC)
+
+- **넘기는 것:** `report`가 읽는 집계 파일만 넘긴다. `api-lm/*/summary.json`, `api-diag/*/config.json`, `api-diag/*/*/*/metrics.json`이고, 모델당 약 20개 파일, 200KB 정도다.
+- **남기는 것:** 모델 응답(`replies.jsonl`, `predictions.jsonl`)은 연구실 서버에 둔다. 채점 기준이 바뀌면 거기서 `--rescore`로 다시 채점하고 집계 파일만 다시 넘긴다.
+- **명령:** HPC에서 연구실 서버로 ssh가 되면 HPC에서 당겨 온다. 안 되면 노트북을 거쳐 같은 명령을 두 번 쓴다.
+
+```sh
+rsync -a --prune-empty-dirs --include='*/' --include='summary.json' --include='config.json' \
+    --include='metrics.json' --exclude='*' lab:sook/experiments/runs/api-lm lab:sook/experiments/runs/api-diag \
+    experiments/runs/
+STAGES=report sh experiments/lm/run.sh     # HPC: 학습 모델 표 + API 표 + 진단
+```
+
+- 이 파일들은 `experiments/runs/`(git 제외 경로)에 들어간다. 실행 중인 run.sh에는 영향이 없다.
+- 연구실 서버에서 결과만 먼저 보려면 `PYTHONPATH=src:. $PY_EVAL -m sook.lm.evaluate --report experiments/runs/api-lm/*`를 쓴다. 연구실 서버에서 `report` 단계는 돌리지 않는다. `results-<model>.md` 이름이 HPC와 겹친다.
+
+### 7.4 두 곳을 맞추는 규칙
+1. **같은 데이터:** 두 곳 모두 `data` 단계의 해시 세 줄이 같아야 한다. 새 f-test, D1 변형처럼 데이터가 늘 때마다 다시 대조한다.
+2. **같은 프롬프트:** API 평가는 HPC 평가와 같은 `sook.lm.evaluate`를 쓴다. 다른 점은 백엔드뿐이다. 프롬프트 코드를 바꾸는 커밋이 생기면 두 곳의 평가를 모두 다시 돌린다.
+3. **커밋 기록:** 각 결과의 커밋을 실험 일지에 적는다. HPC는 CFR이 끝날 때까지 c656187이고, 연구실 서버는 최신이다.
+4. **API 실패:**
+   - 재시도 뒤에도 실패한 요청이 있으면 실행이 멈춘다. 같은 명령을 다시 돌리면 저장된 응답은 건너뛰고 이어서 한다(최대 255개만 다시 요청).
+   - 인증·잔액·모델 id 오류(401, 402, 403, 404)는 재시도 없이 바로 멈춘다.
+   - `unparsed`는 모델이 답 형식을 어긴 비율이다. API 오류가 아니고 오답으로 센다. 시험 실행에서 높으면 그 모델의 reasoning 설정과 출력 길이를 먼저 본다.

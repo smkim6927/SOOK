@@ -261,6 +261,8 @@ class MetricTests(unittest.TestCase):
         self.assertLess(first[0], stat(rows) + 1e-9)
         self.assertGreater(first[1], stat(rows) - 1e-9)
         self.assertLess(first[0], first[1])
+        # a statistic undefined on every resample (e.g. no family of the kind it needs) has no interval
+        self.assertIsNone(cluster_bootstrap(rows, lambda rs: None, draws=50))
 
 
 if __name__ == "__main__":
