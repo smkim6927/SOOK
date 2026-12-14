@@ -78,6 +78,18 @@
   - 학습 모델이 C10을 쉽게 푸는 이유의 일부는 "컷오프 줄이 있으면 늦게 기록된 사건은 insufficient"라는 표면 단서다. 컷오프 줄 없이 날짜 미상만 남기면 오류가 13–16점 오른다. 이는 진단 절에 쓸 수 있는 발견이다.
   - 다시 쓴 사례에서는 C10과 C11의 오류가 같아진다(누출 효과 0, 적용 비용 30.7 → 2.0).
 
+## 3.2 H14 판정: 통과 (12/14, 컷오프 줄을 남긴 다시 쓰기)
+
+| | f-test joint | f OOD 평균 | v2 IID | v2 OOD 평균 | E_C10 이전 | E_C11 이전 | E_C10 이후 | E_C11 이후 | 누출 효과 | 적용 비용 | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| cad+-s777 | 44.6 | 31.7 | 55.0 | 33.0 | 36.0 | 66.7 | 30.7 | 59.3 | 28.7 | 30.7 | 27.0 |
+| view-oracle (줄 제거) | 44.1 | 30.4 | 56.2 | 32.7 | 52.0 | 54.0 | 44.0 | 44.0 | 0.0 | 2.0 | −3.0 |
+| **view-oracle (줄 유지)** | **46.9** | **34.4** | 56.2 | 33.1 | 36.7 | 66.7 | 35.3 | 35.3 | 0.0 | 30.0 | 10.3 |
+
+- **통과:** 학습 없이 정확한 범위로만 다시 써도 f-test +2.3, f OOD +2.7이다. 누출 효과는 0이 되고, v2는 해치지 않는다. 사전 기준(f IID joint 상승)을 넘었으므로 `view-cut`을 학습한다.
+- **남은 오류:** 정정이 컷오프 앞에 기록된 family의 적용 비용(30.0)이다. C11 이전 칸은 66.7로 그대로다. 컷오프 줄을 지운 다시 쓰기에서는 이 칸이 54.0으로 내려갔다. 그래서 답 단계를 다시 쓴 사례로 학습하면(view-cut) 이 칸도 줄 수 있다. 줄지 않으면 이 칸은 다음 개선 대상이고, 논문 한계로 적는다.
+- **상한의 뜻:** view-oracle은 범위를 정확히 아는 경우다. 학습한 범위 단계의 정확도가 이 상한에 얼마나 다가가는지가 H15다.
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -86,7 +98,7 @@ PYTHONPATH=$PWD/src:$PWD ./.venv-lm/bin/python -m unittest tests.test_view tests
 PYTHONPATH=$PWD/src:$PWD ./.venv-bench/bin/python -m sook.lm.evaluate --adapter experiments/runs/lm-Qwen3-8B/cad+-s777/adapter \
     --mode view-oracle --output experiments/runs/lm-Qwen3-8B/eval/cad+-s777-oracleview
 # H14가 통과하면: 학습과 평가 (학습 약 1.5–2시간, 평가 약 40분)
-STAGES="train eval report" CONDS="view" SFT0=no sh experiments/lm/run.sh
+STAGES="train eval report" CONDS="view-cut" SFT0=no sh experiments/lm/run.sh   # H14 결과로 view-cut 선택
 ```
 - view의 평가 폴더에는 범위 답(`scopes.jsonl`)과 다시 쓴 사례에 대한 답(`replies.jsonl`)이 따로 저장된다. 결과표에 "Scope, then answer" 절이 붙는다.
 - seed 911과 view-oracle 대조(같은 adapter의 view 대 view-oracle)는 seed 777 결과를 본 뒤 정한다.
