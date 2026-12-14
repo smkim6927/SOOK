@@ -1,0 +1,258 @@
+"""SOOK-Case, steps 2-4: sample judgments, extract the dated facts, check them, build evaluation items.
+
+  python scripts/sook_case.py sample  [--n 400]                       # CPU, any machine
+  python scripts/sook_case.py extract --model <OpenRouter id>         # lab server (OPENROUTER_API_KEY)
+  python scripts/sook_case.py check                                    # CPU: automatic checks + review.csv
+  python scripts/sook_case.py items   --review review.csv              # after the human review
+
+The court's own citation fixes the applied version (step 1, scripts/build_sook_case.py). What it does
+not give is the dated facts. An API model lists the events of the case with dates and verbatim quotes,
+and names the event whose date decides which version applies. It reads the judgment with every version
+notation removed ("(2010. 3. 31. 법률 제10221호로 개정되기 전의 것)", "구 "), so it cannot fit the facts
+to the court's answer. Automatic checks: every quote occurs in the judgment, every date occurs in its
+quote, and whether the anchor date lies in the applied version's window (the resolver's rule: the version
+in force on the anchor date). A person then confirms the events and the anchor in review.csv; only
+confirmed rows become items. The paper reports the share of confirmed rows where the rule reproduces the
+court (and why the others differ), and model accuracy on the items.
+"""
+import argparse
+import csv
+from collections import Counter
+import json
+from pathlib import Path
+import random
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+
+DATA = ROOT / "data/processed/sook_case"
+JUDGMENTS = ROOT / "external/repos/precedent-kr"
+MAX_CHARS = 9000  # about 6k tokens: room for the history table under an 8k context
+VERSION_NOTE = re.compile(  # "(2010. 3. 31. 법률 제10221호로 개정되기 전의 것, ...)", "[위 대통령령 제17636호로 개정된 것]",
+    # or the same in running text: anything that names a numbered amendment and a before/after version
+    r"[(\[{]?[^()\[\]{}\n]{0,80}?제\s*\d+(?:-\d+)?\s*호[^()\[\]{}\n]{0,80}?"
+    r"(?:되기\s*전의\s*것|된\s*것|된\s*후의\s*것|되기\s*전\s*의\s*것)[^()\[\]{}\n]{0,40}?(?:[)\]}]|(?=[,.]))")
+OLD = re.compile(r"(?<![가-힣])구(?:\s+|(?=「))(?=「?\s*[가-힣·ㆍ ]{1,40}?(?:법률|법|령|규칙)[\s」(제])")
+DATE = re.compile(r"(\d{4})\s*[.년]\s*(\d{1,2})\s*[.월]\s*(\d{1,2})\s*[.일]?")
+
+
+def read(path):
+    return [json.loads(line) for line in Path(path).open(encoding="utf-8")]
+
+
+def write(path, rows):
+    with Path(path).open("w", encoding="utf-8") as out:
+        for r in rows:
+            out.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def mask(text):
+    """The judgment without version notations or the "구" that marks a superseded statute."""
+    return OLD.sub("", VERSION_NOTE.sub("", text))
+
+
+def body(path):
+    """The judgment text after the metadata block."""
+    text = (JUDGMENTS / path).read_text(encoding="utf-8")
+    return text.split("\n---", 2)[-1].strip() if text.startswith("---") else text
+
+
+def article_name(row):
+    fam, rest = row["article_key"].split("/", 1)
+    kind, number = rest.split(":")
+    return f"{fam}{'' if kind == '법률' else ' ' + kind} {number}"
+
+
+def dates_in(text):
+    return {f"{int(y):04d}-{int(m):02d}-{int(d):02d}" for y, m, d in DATE.findall(text)}
+
+
+def squash(text):
+    return re.sub(r"\s+", "", text or "")
+
+
+# --------------------------------------------------------------------------- sample
+
+def leftover(text):
+    """Version notes the mask missed (the judgment is then left out)."""
+    return len(re.findall(r"되기\s*전의?\s*것|개정된\s*것", mask(text)))
+
+
+def sample(args):
+    """One article per judgment, clean rows only, families capped, 2024+ decisions kept apart."""
+    rows = [r for r in read(DATA / "candidates.jsonl")
+            if r["amendment_changed_article"] and r["applied_from"] == r["applied_from_hi"] and r["date"]]
+    by_judgment = {}
+    for r in sorted(rows, key=lambda r: r["id"]):
+        by_judgment.setdefault(r["judgment"], r)
+    pool = [r for r in by_judgment.values() if len(body(r["judgment"])) <= MAX_CHARS and not leftover(body(r["judgment"]))]
+    rng = random.Random(args.seed)
+    rng.shuffle(pool)
+    recent = [r for r in pool if r["date"] >= "2024"]
+    older = [r for r in pool if r["date"] < "2024"]
+    cap, taken, per = args.n // 6, [], Counter()
+    for r in recent[:args.n // 4] + older:  # a quarter from 2024+ when there are enough (contamination check)
+        if len(taken) == args.n:
+            break
+        if per[r["family"]] < cap:
+            taken.append(r)
+            per[r["family"]] += 1
+    write(DATA / "sample.jsonl", taken)
+    print(f"sampled {len(taken)} of {len(pool)} judgments (<= {MAX_CHARS} chars); 2024+: "
+          f"{sum(r['date'] >= '2024' for r in taken)}; by family {dict(per.most_common())}")
+
+
+# --------------------------------------------------------------------------- extract
+
+PROMPT = """다음은 한국 법원 판결문이다. 법령 판본 표시는 지웠다.
+대상 조문: {article}
+
+1. 이 조문을 이 사건에 적용할 때 어느 시점의 법령을 적용할지와 관련될 수 있는 사건(행위, 계약, 신고, 납세의무 성립, 과세기간, 처분, 재해 발생, 신청, 인가 등)을 날짜와 함께 모두 적어라. 사건마다 그 날짜가 나오는 판결문 문장을 그대로 옮겨 인용한다.
+2. 그중 적용할 법령 판본을 정하는 기준이 되는 사건 하나를 고르고, 그 근거를 한 문장으로 적어라. 판결문에 근거 문장이 있으면 그대로 옮긴다.
+날짜가 판결문에 없으면 적지 않는다. 판결문에 없는 사실을 지어내지 않는다.
+
+JSON 하나만 답한다:
+{{"events": [{{"date": "YYYY-MM-DD", "event": "짧은 설명", "quote": "판결문 그대로"}}], "anchor": 사건 번호(0부터) 또는 null, "anchor_reason": "한 문장", "anchor_quote": "판결문 그대로" 또는 null}}
+
+판결문:
+{text}"""
+
+
+def extract(args):
+    from sook.llm import Generator
+    from sook.lm.evaluate import cached
+    rows = read(DATA / "sample.jsonl")
+    items = [(r["id"], PROMPT.format(article=article_name(r), text=mask(body(r["judgment"])))) for r in rows]
+    extra = json.loads(args.api_extra) if args.api_extra else {}
+    state = {}
+
+    def get_generate():
+        state["g"] = state.get("g") or Generator(args.model, backend="openrouter", api_extra=extra)
+        return state["g"]
+    replies = cached(DATA / f"extract-{args.model.replace('/', '_')}.jsonl", items, f"sook-case|{args.model}|{extra}",
+                     get_generate, args.max_tokens, "extract")
+    print(f"{len(replies)} replies; usage {state['g'].usage if 'g' in state else 'all cached'}")
+
+
+# --------------------------------------------------------------------------- check
+
+def parse(reply):
+    from sook.lm.evaluate import last_json
+    obj = last_json(reply)
+    return obj if isinstance(obj, dict) and isinstance(obj.get("events"), list) else None
+
+
+def check_row(row, obj, text):
+    """Automatic checks of one extraction against the masked judgment and the applied version's window."""
+    plain = squash(text)
+    out = {"parsed": obj is not None}
+    if obj is None:
+        return {**out, "status": "unparsed"}
+    events = [e for e in obj["events"] if isinstance(e, dict)]
+    bad = [i for i, e in enumerate(events) if squash(e.get("quote")) not in plain or e.get("date") not in dates_in(e.get("quote") or "")]
+    out.update(events=len(events), bad_events=bad)
+    a = obj.get("anchor")
+    if not isinstance(a, int) or not 0 <= a < len(events):
+        return {**out, "status": "no_anchor"}
+    if a in bad:
+        return {**out, "status": "anchor_not_in_text", "anchor_date": events[a].get("date")}
+    day = events[a]["date"]
+    until = row["applied_until"]
+    inside = row["applied_from"] <= day and (until is None or day < until)
+    return {**out, "status": "consistent" if inside else "inconsistent", "anchor_date": day}
+
+
+def check(args):
+    rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions)}
+    results, sheet = Counter(), []
+    for i, row in rows.items():
+        if i not in replies:
+            continue
+        text = mask(body(row["judgment"]))
+        obj = parse(replies[i])
+        res = check_row(row, obj, text)
+        results[res["status"]] += 1
+        events = obj["events"] if obj else []
+        a = obj.get("anchor") if obj else None
+        anchor = events[a] if isinstance(a, int) and 0 <= a < len(events) and isinstance(events[a], dict) else {}
+        sheet.append({
+            "id": i, "status": res["status"], "case_no": row["case_no"], "court": row["court"], "decided": row["date"],
+            "link": row["source"], "article": article_name(row), "applied_window": f"{row['applied_from']} ~ {row['applied_until'] or ''}",
+            "amendment": f"제{row['amendment_no']}호 ({row['amendment_promulgated']} 공포, {row['amendment_effective']} 시행)",
+            "anchor_date": anchor.get("date", ""), "anchor_event": anchor.get("event", ""), "anchor_quote": anchor.get("quote", ""),
+            "anchor_reason": (obj or {}).get("anchor_reason", ""),
+            "events": " | ".join(f"{e.get('date')} {e.get('event')}" for e in events if isinstance(e, dict)),
+            "events_ok": "", "anchor_ok": "", "why_differs": "", "note": ""})
+    order = {"inconsistent": 0, "consistent": 1}
+    sheet.sort(key=lambda s: (order.get(s["status"], 2), s["id"]))
+    with (DATA / "review.csv").open("w", encoding="utf-8-sig", newline="") as out:
+        w = csv.DictWriter(out, fieldnames=list(sheet[0]))
+        w.writeheader()
+        w.writerows(sheet)
+    print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}")
+    print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
+          "(transitional, retroactive, lenity, extraction, other)")
+
+
+# --------------------------------------------------------------------------- items
+
+def history(versions, until):
+    """The article's versions promulgated on or before `until`, as the table the model reads."""
+    rows = []
+    for k, v in enumerate([v for v in versions if v["promulgated"] <= until], 1):
+        start = v["lo"] if v["hi"] in (None, v["lo"]) else f"{v['lo']}~{v['hi']}"
+        rows.append((f"v{k}", v["id"], v["promulgated"], start, v["status"]))
+    return rows
+
+
+def items(args):
+    rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions)}
+    timelines = {t["article_key"]: t["versions"] for t in read(DATA / "timelines.jsonl")}
+    with Path(args.review).open(encoding="utf-8-sig") as f:
+        verdicts = {r["id"]: r for r in csv.DictReader(f)}
+    out, agree = [], Counter()
+    for i, v in verdicts.items():
+        if v["events_ok"].strip().upper() != "Y" or v["anchor_ok"].strip().upper() != "Y":
+            continue
+        row, obj = rows[i], parse(replies[i])
+        table = history(timelines[row["article_key"]], row["date"])
+        gold = next(k for k, _id, *_ in table if _id == row["applied"])
+        events = [e for e in obj["events"] if isinstance(e, dict)]
+        agree[v["status"]] += 1
+        out.append({"id": i, "article": article_name(row), "decided": row["date"], "events": events,
+                    "anchor": obj["anchor"], "history": [dict(zip(("version", "id", "promulgated", "effective", "status"), t)) for t in table],
+                    "gold": gold, "rule_agrees": v["status"] == "consistent", "why_differs": v["why_differs"],
+                    "recent": row["date"] >= "2024"})
+    write(DATA / "items.jsonl", out)
+    n = len(out)
+    print(f"{n} confirmed items; the version in force on the anchor date is the court's in "
+          f"{agree['consistent']} ({100 * agree['consistent'] / max(1, n):.1f}%); "
+          f"why the others differ: {dict(Counter(o['why_differs'] for o in out if not o['rule_agrees']))}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sample")
+    s.add_argument("--n", type=int, default=400)
+    s.add_argument("--seed", type=int, default=0)
+    e = sub.add_parser("extract")
+    e.add_argument("--model", required=True)
+    e.add_argument("--api-extra", default='{"temperature": 0}')
+    e.add_argument("--max-tokens", type=int, default=2048)
+    for name in ("check", "items"):
+        c = sub.add_parser(name)
+        c.add_argument("--extractions", type=Path, required=True)
+        if name == "items":
+            c.add_argument("--review", type=Path, default=DATA / "review.csv")
+    args = ap.parse_args(argv)
+    {"sample": sample, "extract": extract, "check": check, "items": items}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

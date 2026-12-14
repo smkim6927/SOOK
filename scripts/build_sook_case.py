@@ -12,7 +12,8 @@ court's own citation and checked against the history (the cited promulgation dat
 
 Writes candidates.jsonl (one row per judgment x cited article, with the applied version, its window
 in force, whether the amendment changed the article, the version in force on the judgment date, and
-the passage around the citation for the later fact extraction) and manifest.json (sources, counts).
+the passage around the citation), timelines.jsonl (every version of the cited articles: promulgation,
+effective window, text) and manifest.json (sources, counts).
 Rows that fail a check are counted by reason, never kept.
 """
 import argparse
@@ -105,6 +106,9 @@ def link(cites, corpus):
         if str(amendment.promulgated) != cited_day:
             dropped["promulgation_date_mismatch"] += 1
             continue
+        if info["date"] and cited_day > info["date"]:  # a court cannot cite a later amendment: bad metadata or link
+            dropped["amendment_after_judgment"] += 1
+            continue
         if not m.group("art"):
             dropped["no_article_cited"] += 1
             continue
@@ -160,6 +164,12 @@ def main(argv=None):
     with (args.output / "candidates.jsonl").open("w", encoding="utf-8") as out:
         for r in rows:
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with (args.output / "timelines.jsonl").open("w", encoding="utf-8") as out:  # the cited articles' histories
+        for key in sorted({r["article_key"] for r in rows}):
+            versions = [{"id": v.version_id, "promulgated": str(v.promulgated), "lo": str(v.lo),
+                         "hi": str(v.hi) if v.hi else None, "status": v.status, "change_type": v.change_type,
+                         "basis": v.basis, "text": v.text} for v in corpus.timelines[key]]
+            out.write(json.dumps({"article_key": key, "versions": versions}, ensure_ascii=False) + "\n")
     counts = {
         "citations": len(cites), "judgments_citing": len({c[0] for c in cites}), "dropped": dict(dropped),
         "candidates": len(rows), "judgments": len({r["judgment"] for r in rows}),
