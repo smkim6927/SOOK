@@ -2,7 +2,7 @@
 
 Training logs compare badly across conditions: their targets differ (impact text, confidence block) and
 they are measured on different batches. This scores every adapter on the same examples and the same
-tokens: the gold answer alone, per token. A preference or contrastive objective that pushes the gold
+tokens: the gold values of the plain answer, per token (`nll`), and every answer token (`nll_all_tokens`). A preference or contrastive objective that pushes the gold
 answer's probability down (likelihood displacement) shows up as a higher value than plain NLL training.
 
   python -m sook.lm.goldnll RUNS/lm-Qwen3-8B/*-s777 [--split dev --limit 400 --base]
@@ -18,20 +18,38 @@ def read(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def value_mask(offsets, spans):
+    """Per response token (EOS appended): True where it overlaps an output's value span."""
+    return [any(s < b and a < e for a, b in spans.values()) for s, e in offsets] + [False]
+
+
 def score(model, enc, examples, device, batch=4):
-    """Mean NLL per gold-answer token over `examples`."""
+    """(mean NLL per gold-value token, mean NLL per gold-answer token incl. braces and EOS) over `examples`.
+
+    The value-only figure is the one to compare across conditions: a model trained to continue with a
+    confidence block (CFR) or to start with an impact block (SIR) puts low probability on the plain
+    answer's closing brace, EOS or opening key, which says nothing about the gold values."""
     import torch
+    from sook.lm import cfr as C
     from sook.lm import objectives as O
     from sook.lm import train as T
-    total, count = 0.0, 0
+    sums = {"values": [0.0, 0], "all": [0.0, 0]}
     with torch.inference_mode():
         for start in range(0, len(examples), batch):
-            rows = [(e["prompt"], T.response(e, "answer")) for e in examples[start:start + batch]]
+            part = examples[start:start + batch]
+            rows = [(e["prompt"], T.response(e, "answer")) for e in part]
             _, logits, b, _ = T.logps(model, enc, rows, device)
-            logps, mask = O.token_logps(logits, b.labels[:, -b.keep:])
-            total -= logps.sum().item()
-            count += mask.sum().item()
-    return total / max(1, count)
+            labels = b.labels[:, -b.keep:]
+            values = labels.clone()
+            for i, (e, (_, text)) in enumerate(zip(part, rows, strict=True)):
+                keep = value_mask(enc.response(text)[1], C.value_spans(text, e["fields"]))
+                drop = torch.tensor([not k for k in keep], device=values.device)
+                values[i, -len(keep):] = values[i, -len(keep):].masked_fill(drop, -100)
+            for name, lab in (("values", values), ("all", labels)):
+                logps, mask = O.token_logps(logits, lab)
+                sums[name][0] -= logps.sum().item()
+                sums[name][1] += mask.sum().item()
+    return tuple(total / max(1, count) for total, count in (sums["values"], sums["all"]))
 
 
 def run(args):
@@ -47,20 +65,20 @@ def run(args):
     enc = T.Encoder(tok)
     model = AutoModelForCausalLM.from_pretrained(args.model, revision=args.revision, dtype=torch.bfloat16).to(device)
     model.eval()
-    results = {}
+    results, every = {}, {}
     if args.base:
-        results["base"] = score(model, enc, examples, device, args.batch)
-        print(f"base: {results['base']:.4f}", flush=True)
+        results["base"], every["base"] = score(model, enc, examples, device, args.batch)
+        print(f"base: values {results['base']:.4f}, all tokens {every['base']:.4f}", flush=True)
     for run_dir in args.runs:
         if not (run_dir / "adapter" / "adapter_config.json").exists():
             continue
         peft = PeftModel.from_pretrained(model, run_dir / "adapter").eval()
-        results[run_dir.name] = score(peft, enc, examples, device, args.batch)
-        print(f"{run_dir.name}: {results[run_dir.name]:.4f}", flush=True)
+        results[run_dir.name], every[run_dir.name] = score(peft, enc, examples, device, args.batch)
+        print(f"{run_dir.name}: values {results[run_dir.name]:.4f}, all tokens {every[run_dir.name]:.4f}", flush=True)
         model = peft.unload()  # back to the plain base model for the next adapter
         if hasattr(model, "peft_config"):  # unload keeps the config attribute; drop it so the next load starts clean
             del model.peft_config
-    out = {"split": args.split, "examples": len(examples), "model": args.model, "nll": results}
+    out = {"split": args.split, "examples": len(examples), "model": args.model, "nll": results, "nll_all_tokens": every}
     if args.output:
         args.output.write_text(json.dumps(out, indent=2) + "\n")
     return out

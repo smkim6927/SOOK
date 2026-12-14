@@ -103,5 +103,37 @@ class PaperExampleTests(unittest.TestCase):
         self.assertEqual(explained, decided)  # every decided D1 is reproduced by the formula
 
 
+class LeakFlagTests(unittest.TestCase):
+    """sook.lm.evaluate.leak_flags: leaked draft outputs on after-cutoff C11 cases, flagged and fixed."""
+
+    def test_counts(self):
+        from sook.lm.data import example
+        from sook.lm.evaluate import leak_flags
+        cases = [c for i in range(8) for c in F.family("dev", i)]
+        c11 = [c for c in cases if c["variant"] == "C11" and c["factors"]["factorial"]["after_cutoff"]]
+        self.assertTrue(c11)
+        examples = [example(c, "f") for c in cases]
+        draft, conf, flags, final = {}, {}, {}, {}
+        expect = 0
+        for e in examples:
+            case = next(c for c in cases if c["case_id"] == e["case_id"])
+            out = {f: list(v) if isinstance(v, list) else v for f, v in e["gold"].items()}
+            if case in c11:  # the draft leaks every output the correction would change; flag them all
+                leak = A.leaked_outputs(case)
+                moved = [f for f in out if leak[f] != tuple(out[f]) and leak[f] != out[f]]
+                for f in moved:
+                    out[f] = list(leak[f]) if isinstance(leak[f], tuple) else leak[f]
+                expect += len(moved)
+                flags[e["id"]] = moved
+            draft[e["id"]] = out
+            conf[e["id"]] = dict.fromkeys(out, 0.9)
+            final[e["id"]] = e["answer"]  # the repair restores gold everywhere
+        got = leak_flags(examples, cases, draft, conf, flags, final)
+        self.assertGreater(expect, 0)
+        self.assertEqual((got["leaked"], got["leaked_flagged"], got["leaked_fixed"]), (expect, expect, expect))
+        self.assertAlmostEqual(got["conf_leaked"], 0.9)
+        self.assertEqual(leak_flags(examples, cases, {e["id"]: e["gold"] for e in examples}, conf, {}, final)["leaked"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,35 @@ def repair_pass(examples, drafts, draft_out, flags, fetch):
     return final, {"counts": counts, **C.repair_rates(counts), "repaired": len(items), "repair_unparsed": unparsed}
 
 
+def leak_flags(examples, cases, draft_out, conf, flags, final):
+    """On C11 cases whose correction is logged after the cutoff: draft outputs that take the leaked value
+    (the value they would have if the correction were used), how many of those are flagged for repair and
+    how many the repair fixes, and the mean confidence of leaked and of right draft outputs (docs/40 3)."""
+    by_case = {c["case_id"]: c for c in cases if c["variant"] == "C11" and c["factors"]["factorial"]["after_cutoff"]}
+    out = dict.fromkeys(("outputs", "leaked", "leaked_flagged", "leaked_fixed"), 0)
+    leaked_conf, right_conf = [], []
+    for e in examples:
+        case = by_case.get(e["case_id"])
+        if case is None:
+            continue
+        leak = {f: list(v) if isinstance(v, tuple) else v for f, v in F.leaked_outputs(case).items()}
+        gold, got = e["gold"], outputs_of(final.get(e["id"]))
+        for f in e["gold"]:
+            out["outputs"] += 1
+            q = conf.get(e["id"], {}).get(f)
+            if leak[f] != gold[f] and draft_out[e["id"]].get(f) == leak[f]:
+                out["leaked"] += 1
+                out["leaked_flagged"] += f in flags.get(e["id"], ())
+                out["leaked_fixed"] += got.get(f) == gold[f]
+                if q is not None:
+                    leaked_conf.append(q)
+            elif draft_out[e["id"]].get(f) == gold[f] and q is not None:
+                right_conf.append(q)
+    out["conf_leaked"] = _mean(leaked_conf)
+    out["conf_right"] = _mean(right_conf)
+    return out
+
+
 def run(args, generate=None):
     """Decode every split (`detect_mode`): answer | confidence (calibration of the draft's confidence) |
     repair (every output re-checked) | selective (outputs with confidence below tau re-checked; docs/38)."""
@@ -195,6 +224,8 @@ def run(args, generate=None):
             cases = [c for c in cases if c["case_id"] in keep]
             by_case = {e["case_id"]: answer(final.get(e["id"])) for e in examples}
             res["factorial"] = F.summarize(F.rows(cases, by_case))
+            if mode != "answer":
+                res["leak"] = leak_flags(examples, cases, draft_out, conf, flags, final)
         (folder / "metrics.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         summary["splits"][split] = res
         fac = res.get("factorial", {})
@@ -239,10 +270,12 @@ def report(runs):
 
 
 def report_cfr(runs):
-    """Draft vs final accuracy, calibration of the draft's confidence and the repair rates (docs/38 3.1),
-    for runs decoded with confidence; empty when there are none."""
+    """Draft vs final accuracy, calibration of the draft's confidence, the repair rates (docs/38 3.1) and, on
+    C11 cases with the correction after the cutoff, how the leaked draft outputs are flagged and repaired
+    (`leaked`: share of those cases' outputs; then shares of the leaked outputs), for runs decoded with
+    confidence; empty when there are none."""
     cols = ("mode", "draft f IID", "f IID", "draft f OOD", "f OOD", "ECE", "Brier", "AURC", "no conf", "flagged", "flag recall",
-            "p", "r", "b", "s", "edit")
+            "p", "r", "b", "s", "edit", "leaked", "leak flagged", "leak fixed", "conf leaked / right")
     lines = ["| run | " + " | ".join(cols) + " |", "|---|---|" + "---:|" * (len(cols) - 1)]
     pct = lambda v: "-" if v is None else f"{100 * v:.1f}"  # noqa: E731
     num = lambda v: "-" if v is None else f"{v:.3f}"  # noqa: E731
@@ -271,6 +304,13 @@ def report_cfr(runs):
                pct(rates.get("flag_rate")), pct(rates.get("flag_recall")),
                pct(rates.get("p")), pct(rates.get("r")), pct(rates.get("b")), pct(rates.get("s")),
                pct(rates.get("edit_rate"))]
+        leak = [v["leak"] for v in s.values() if "leak" in v]
+        n = {k: sum(x[k] for x in leak) for k in ("outputs", "leaked", "leaked_flagged", "leaked_fixed")} if leak else {}
+        div = lambda a, b: a / b if b else None  # noqa: E731
+        both = [x for x in leak if x["conf_leaked"] is not None and x["conf_right"] is not None]
+        row += [pct(div(n.get("leaked"), n.get("outputs"))), pct(div(n.get("leaked_flagged"), n.get("leaked"))),
+                pct(div(n.get("leaked_fixed"), n.get("leaked"))),
+                f"{_mean([x['conf_leaked'] for x in both]):.2f} / {_mean([x['conf_right'] for x in both]):.2f}" if both else "-"]
         lines.append(f"| {run_dir.name} | " + " | ".join(row) + " |")
     return "\n".join(lines) if found else ""
 

@@ -193,5 +193,19 @@ class DraftsTests(unittest.TestCase):
             self.assertEqual(sum(calls), len(ex))
 
 
+class GoldNllMaskTests(unittest.TestCase):
+    def test_value_mask_covers_values_only(self):
+        from sook.lm.goldnll import value_mask
+        text = C.render({"versions": {"R1": "R1.v2"}, "decisions": {"D1": {"label": "grant", "amount": 960}}})
+        spans = C.value_spans(text, ["R1", "D1"])
+        offsets = [(i, i + 1) for i in range(len(text))]  # one character per token
+        mask = value_mask(offsets, spans)
+        self.assertEqual(len(mask), len(text) + 1)
+        self.assertFalse(mask[-1])  # EOS
+        kept = "".join(ch for ch, m in zip(text, mask) if m)
+        self.assertEqual(kept, "".join(text[a:b] for a, b in sorted(spans.values())))
+        self.assertNotIn("versions", kept)
+
+
 if __name__ == "__main__":
     unittest.main()

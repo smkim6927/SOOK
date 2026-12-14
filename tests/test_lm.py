@@ -347,7 +347,9 @@ class TrainingTests(unittest.TestCase):
                              "--model", str(self.model), "--data", str(self.data), "--split", "train", "--limit", "3",
                              "--device", "cpu", "--output", str(self.root / "goldnll.json")]))
         self.assertEqual(set(out["nll"]), {"base", "g-cad", "g-cadp"})
+        self.assertEqual(set(out["nll_all_tokens"]), set(out["nll"]))
         self.assertTrue(all(v > 0 and v == v for v in out["nll"].values()))
+        self.assertTrue(all(out["nll"][k] != out["nll_all_tokens"][k] for k in out["nll"]))  # values only differ
         self.assertNotEqual(out["nll"]["base"], out["nll"]["g-cad"])  # the adapter was applied, then removed
         again = G.run(G.parse(["--base", "--model", str(self.model), "--data", str(self.data), "--split", "train",
                                "--limit", "3", "--device", "cpu"]))
