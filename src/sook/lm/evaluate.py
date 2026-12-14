@@ -126,6 +126,31 @@ def repair_pass(examples, drafts, draft_out, flags, fetch):
     return final, {"counts": counts, **C.repair_rates(counts), "repaired": len(items), "repair_unparsed": unparsed}
 
 
+CONF_MODES = ("confidence", "repair", "selective")
+
+
+def view_prompts(args, split, examples, folder, tag, get_generate, mode):
+    """Answer prompts on the cases as known at their cutoff (docs/44) and the scope step's scores. `view`:
+    the model lists the excluded records first (cached in scopes.jsonl); `view-oracle`: the true list."""
+    from sook.lm import view as V
+    inputs = V.load_inputs(split, args.v2, args.factorial)
+    cut = [e for e in examples if V.cutoff(inputs[e["id"]]) is not None]
+    gold = {e["id"]: V.late_records(inputs[e["id"]]) for e in cut}
+    if mode == "view":
+        replies = cached(folder / "scopes.jsonl", [(e["id"], V.scope_prompt(inputs[e["id"]])) for e in cut], tag,
+                         get_generate, args.max_new_tokens, f"{split} scope")
+        late = {i: V.parse_scope(t) for i, t in replies.items()}
+    else:
+        late = dict(gold)
+    prompts, fallback = {e["id"]: e["prompt"] for e in examples}, 0
+    for e in cut:
+        p = V.view_prompt(inputs[e["id"]], late[e["id"]] or [])
+        fallback += p is None
+        prompts[e["id"]] = p or e["prompt"]
+    stats = V.scope_score([(late[i], gold[i]) for i in gold])
+    return prompts, {**stats, "fallback": fallback}
+
+
 def leak_flags(examples, cases, draft_out, conf, flags, final):
     """On C11 cases whose correction is logged after the cutoff: draft outputs that take the leaked value
     (the value they would have if the correction were used), how many of those are flagged for repair and
@@ -182,12 +207,15 @@ def run(args, generate=None):
         pairs = [p for p in read(args.data / f"pairs-{split}.jsonl") if p["a"] in ids and p["b"] in ids]
         folder = args.output / split
         folder.mkdir(parents=True, exist_ok=True)
-        replies = cached(folder / "replies.jsonl", [(e["id"], e["prompt"]) for e in examples], tag, get_generate,
+        prompts, extra = {e["id"]: e["prompt"] for e in examples}, {}
+        if mode in ("view", "view-oracle"):
+            prompts, extra["scope"] = view_prompts(args, split, examples, folder, tag, get_generate, mode)
+        replies = cached(folder / "replies.jsonl", [(e["id"], prompts[e["id"]]) for e in examples], tag, get_generate,
                          args.max_new_tokens, split)
         drafts = {i: last_json(t) for i, t in replies.items()}
-        final, extra, flags = drafts, {}, {}
+        final, flags = drafts, {}
         conf = {}
-        if mode != "answer":
+        if mode in CONF_MODES:
             draft_out = {e["id"]: outputs_of(drafts.get(e["id"])) for e in examples}
             conf = {e["id"]: C.confidence_of(drafts.get(e["id"]), e["fields"]) for e in examples}
             extra["calibration"] = C.calibration([(conf[e["id"]][f], draft_out[e["id"]].get(f) == g)
@@ -207,7 +235,7 @@ def run(args, generate=None):
                         extra.setdefault("sweep", {})[str(tau)] = {"joint": score_split(examples, pairs, objs)["joint"],
                                                                    **stats}
         res = score_split(examples, pairs, final)
-        if mode != "answer":
+        if mode in CONF_MODES:
             d = score_split(examples, pairs, drafts)
             res["draft"] = {k: d[k] for k in ("joint", "field", "tcc", "unparsed")}
         res.update(extra)
@@ -215,7 +243,7 @@ def run(args, generate=None):
             for e in examples:
                 row = {"case_id": e["case_id"], "id": e["id"], "prediction": answer(final.get(e["id"])),
                        "impact": (final.get(e["id"]) or {}).get("impact")}
-                if mode != "answer":
+                if mode in CONF_MODES:
                     row.update(draft=answer(drafts.get(e["id"])), confidence=conf[e["id"]], flags=flags.get(e["id"]))
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
         if split.startswith("f-"):
@@ -224,7 +252,7 @@ def run(args, generate=None):
             cases = [c for c in cases if c["case_id"] in keep]
             by_case = {e["case_id"]: answer(final.get(e["id"])) for e in examples}
             res["factorial"] = F.summarize(F.rows(cases, by_case))
-            if mode != "answer":
+            if mode in CONF_MODES:
                 res["leak"] = leak_flags(examples, cases, draft_out, conf, flags, final)
         (folder / "metrics.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         summary["splits"][split] = res
@@ -237,6 +265,10 @@ def run(args, generate=None):
     if getattr(state["generate"], "usage", None):  # API runs: tokens and cost of this invocation
         summary["api_usage"] = state["generate"].usage
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+
+def pct(v):
+    return "-" if v is None else f"{100 * v:.1f}"
 
 
 def _mean(values):
@@ -328,7 +360,8 @@ def parse(argv=None):
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--max-new-tokens", type=int, default=512)
     p.add_argument("--limit", type=int, help="first N families per split")
-    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective"),
+    p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"))
+    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "view", "view-oracle"),
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--tau", type=float, nargs="+", default=[0.5],
@@ -340,6 +373,27 @@ def parse(argv=None):
     if not args.report and not args.rescore and not args.output:
         p.error("--output is required unless --report or --rescore is given")
     return args
+
+
+def report_view(runs):
+    """Scope step of runs decoded scope-then-answer (docs/44), pooled over splits; empty when there are none."""
+    lines = []
+    for run_dir in runs:
+        path = Path(run_dir) / "summary.json"
+        if not path.exists():
+            continue
+        done = json.loads(path.read_text())
+        if done.get("mode") not in ("view", "view-oracle"):
+            continue
+        sc = [v["scope"] for v in done["splits"].values() if v.get("scope", {}).get("cases")]
+        n = sum(x["cases"] for x in sc)
+        w = lambda k: sum((x[k] or 0) * x["cases"] for x in sc) / n if n else None  # noqa: E731
+        lines.append(f"| {Path(run_dir).name} | {done['mode']} | {n} | {pct(w('exact'))} | {pct(w('precision'))} | "
+                     f"{pct(w('recall'))} | {pct(w('unparsed'))} | {sum(x['fallback'] for x in sc)} |")
+    if not lines:
+        return ""
+    return "\n".join(["| run | mode | cases with a cutoff | scope exact | id precision | id recall | unparsed | fallback |",
+                      "|---|---|---:|---:|---:|---:|---:|---:|"] + lines)
 
 
 def rescore(args):
@@ -366,6 +420,10 @@ if __name__ == "__main__":
             print("\n## Confidence and repair (draft vs final; p, r: draft and repaired accuracy of flagged outputs; "
                   "b: unflagged right outputs broken; s: unflagged wrong outputs fixed)\n")
             print(cfr_table)
+        view_table = report_view(a.report)
+        if view_table:
+            print("\n## Scope, then answer (docs/44; id precision and recall pooled over splits)\n")
+            print(view_table)
     elif a.rescore:
         rescore(a)
     else:

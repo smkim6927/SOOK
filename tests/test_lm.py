@@ -243,6 +243,10 @@ class TrainingTests(unittest.TestCase):
         cls.model = root / "tiny"
         tiny_model(cls.model, [e["prompt"] + T.response(e, "impact") for e in ex])
         cls.root = root
+        from benchmarks.joint_dependency import factorial, logic  # the same cases, for the view condition's inputs
+        for name, cases in (("v2", logic.generate_split("train", 2)), ("f", [c for i in range(2) for c in factorial.family("train", i)])):
+            (root / name).mkdir()
+            (root / name / "train.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases))
 
     @classmethod
     def tearDownClass(cls):
@@ -313,6 +317,16 @@ class TrainingTests(unittest.TestCase):
             config = json.loads((self.root / cond / "config.json").read_text())
             self.assertEqual(config["objective"]["stage"], 3)
         self.assertEqual(json.loads((self.root / "cfr-sup" / "config.json").read_text())["objective"]["infer"], "selective")
+
+    def test_view_condition(self):
+        stage1 = self.root / "cad-view"
+        self.run_condition("cad", stage1, steps=1)
+        hist = self.run_condition("view", self.root / "view", init=stage1, steps=3,
+                                  extra=("--v2", str(self.root / "v2"), "--factorial", str(self.root / "f")))
+        seen = set().union(*hist)
+        self.assertTrue({"nll", "scope"} <= seen)
+        self.assertTrue(all(math.isfinite(r["scope"]) for r in hist if "scope" in r))
+        self.assertEqual(json.loads((self.root / "view" / "config.json").read_text())["objective"]["infer"], "view")
 
     def test_repair_weights_align(self):
         from transformers import AutoTokenizer

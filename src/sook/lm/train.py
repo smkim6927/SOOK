@@ -78,6 +78,8 @@ CONDITIONS = {
     "cfr-noown": dict(stage=2, objective="cfr", target="answer", confidence=True, repair=True, flags="sampled",
                       own=False, gamma=1.0, infer="selective"),
     "cfr": dict(stage=3, objective="rlcr", target="answer", infer="selective"),
+    # scope, then answer (docs/44): list the records the cutoff excludes, answer the case rewritten without them
+    "view": dict(stage=2, objective="view", target="answer", infer="view"),
     "rlcr-only": dict(stage=3, objective="rlcr", target="answer", infer="confidence"),
 }
 SAMPLED = ("grpo", "rlcr")  # objectives trained on sampled answers, one example per unit
@@ -406,11 +408,35 @@ def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
     return total
 
 
-def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts=None):
+def view_loss(model, enc, a, b, inputs, device, log):
+    """Scope-then-answer NLL of a pair: per world with a cutoff, the scope list and the answer on the case
+    rewritten as known (the gold rewrite); per world without one, the answer on the usual prompt."""
+    from sook.lm import objectives as O
+    from sook.lm import view as V
+    total = 0.0
+    for w in (a, b):
+        data = inputs[w["id"]]
+        rows = [(w["prompt"], response(w, "answer"))]
+        if V.cutoff(data) is not None:
+            rows = [(V.view_prompt(data, V.late_records(data)), response(w, "answer")),
+                    (V.scope_prompt(data), V.scope_target(data))]
+        _, logits, batch, _ = logps(model, enc, rows, device)
+        labels = batch.labels[:, -batch.keep:]
+        for i, name in enumerate(("nll", "scope")[:len(rows)]):
+            loss = O.nll(logits[i:i + 1], labels[i:i + 1])
+            total = total + loss / 2
+            log[name].append(loss.item())
+    return total
+
+
+def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts=None, inputs=None):
     """Loss of one micro-step (the caller divides by the accumulation); None when it has no gradient."""
     import torch
     from sook.lm import objectives as O
     kind, ref_id = unit
+    if cfg.get("objective") == "view":
+        p = pairs[ref_id]
+        return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log)
     if kind == "cfr":
         p = pairs[ref_id]
         return cfr_loss(cfg, args, model, enc, p, ex[p["a"]], ex[p["b"]], drafts or {}, rng, device, log)
@@ -525,7 +551,10 @@ def train(args):
     pairs = read(args.data / "pairs-train.jsonl")
     if args.max_pairs:
         pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(args.max_pairs, len(pairs)))
-    drafts = {}
+    drafts, inputs = {}, None
+    if cfg.get("objective") == "view":
+        from sook.lm.view import load_inputs
+        inputs = load_inputs("train", args.v2, args.factorial)
     if cfg.get("objective") == "cfr":
         path = args.init / "drafts-train.jsonl"
         if not path.exists():
@@ -572,10 +601,10 @@ def train(args):
             for g, lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 g["lr"] = lr * schedule(step, total, warmup)
             log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated", "repair", "corrupted",
-                                   "flagged", "unflagged_wrong", "acc", "brier", "nll_conf")}
+                                   "flagged", "unflagged_wrong", "acc", "brier", "nll_conf", "scope")}
             optimizer.zero_grad(set_to_none=True)
             for unit in units[step * args.accumulate:(step + 1) * args.accumulate]:
-                loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts)
+                loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts, inputs)
                 if loss is not None and torch.is_tensor(loss):
                     if not torch.isfinite(loss):
                         raise ValueError(f"non-finite loss at step {step}")
@@ -590,7 +619,7 @@ def train(args):
                 wb.log({f"train/{k}": v for k, v in values.items()})
             if bar is not None:
                 bar.set_postfix({k: f"{v:.3f}" for k, v in values.items()
-                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier")},
+                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier", "scope")},
                                 refresh=False)
                 bar.update(1)
             if (step + 1) % args.save_every == 0 or step + 1 == total:
@@ -614,6 +643,8 @@ def parse(argv=None):
     p.add_argument("--model", default=MODEL)
     p.add_argument("--revision")
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
+    p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"), help="case inputs (view)")
+    p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"), help="case inputs (view)")
     p.add_argument("--init", type=Path, help="run folder to start from (stage 2: a stage-1 run; stage 3: a stage-2 run)")
     p.add_argument("--output", type=Path)
     p.add_argument("--rank", type=int, default=16, help="LoRA rank of a stage-1 run")
