@@ -112,7 +112,7 @@ PROMPT = """다음은 한국 법원 판결문이다. 법령 판본 표시는 지
 
 1. 이 조문을 이 사건에 적용할 때 어느 시점의 법령을 적용할지와 관련될 수 있는 사건(행위, 계약, 신고, 납세의무 성립, 과세기간, 처분, 재해 발생, 신청, 인가 등)을 날짜와 함께 모두 적어라. 사건마다 그 날짜가 나오는 판결문 문장을 그대로 옮겨 인용한다.
 2. 그중 적용할 법령 판본을 정하는 기준이 되는 사건 하나를 고르고, 그 근거를 한 문장으로 적어라. 판결문에 근거 문장이 있으면 그대로 옮긴다.
-날짜가 판결문에 없으면 적지 않는다. 판결문에 없는 사실을 지어내지 않는다.
+날짜가 기간으로만 나오면(예: 2011년 제1기 과세기간, 1990 사업연도) 그 기간의 마지막 날을 날짜로 쓴다. 날짜가 판결문에 없으면 적지 않는다. 판결문에 없는 사실을 지어내지 않는다.
 
 JSON 하나만 답한다:
 {{"events": [{{"date": "YYYY-MM-DD", "event": "짧은 설명", "quote": "판결문 그대로"}}], "anchor": 사건 번호(0부터) 또는 null, "anchor_reason": "한 문장", "anchor_quote": "판결문 그대로" 또는 null}}
@@ -150,36 +150,106 @@ def parse(reply):
     return obj if isinstance(obj, dict) and isinstance(obj.get("events"), list) else None
 
 
-def check_row(row, obj, text):
-    """Automatic checks of one extraction against the masked judgment and the applied version's window."""
+CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+
+
+def cited_paragraph(row):
+    """The paragraph number cited right after the article ("… 제85조의2 제1항 …"), or None."""
+    passage, cite = row.get("passage", ""), row.get("citation", "")
+    at = passage.find(cite)
+    m = re.match(r"\s*제\s*(\d+)\s*항", passage[at + len(cite):] if at >= 0 else "")
+    return int(m.group(1)) if m else None
+
+
+def paragraph(text, k):
+    """Paragraph k (①…) of an article text; the whole text when it has no numbered paragraphs."""
+    if k is None or CIRCLED[0] not in text or k > len(CIRCLED):
+        return squash(text)
+    at = text.find(CIRCLED[k - 1])
+    if at < 0:
+        return None
+    nxt = [text.find(c, at + 1) for c in CIRCLED[k:]]
+    nxt = [n for n in nxt if n > at]
+    return squash(text[at:min(nxt) if nxt else len(text)])
+
+
+SURE = {"main_clause", "frontmatter"}  # effective dates the parser read without an exception or a gap
+
+
+def possibly_in_force(versions, day):
+    """[(version, certain)] of the versions that may be in force on `day`. A version is ruled out once a
+    later one has surely taken effect by `day` (a single, parsed effective date on or before it); dates
+    the parser could not pin down (exceptions for part of the article, unparsed provisos) leave the
+    earlier text possible."""
+    out = []
+    for i, v in enumerate(versions):
+        later = versions[i + 1:]
+        if v["lo"] > day or any(w["hi"] and w["hi"] <= day and w["basis"] in SURE for w in later):
+            continue
+        certain = v["hi"] is not None and v["hi"] <= day and all(w["lo"] > day for w in later)
+        out.append((v, certain))
+    return out
+
+
+def date_ok(date, quote):
+    """The date occurs in the quote in full, or as month and day with its year elsewhere in the quote
+    ("같은 해 12. 26."), or as the year of a period the model resolved to its last day (derived)."""
+    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        return False
+    if date in dates_in(quote):
+        return True
+    y, m, d = date.split("-")
+    month_day = {f"{int(a):02d}-{int(b):02d}" for a, b in re.findall(r"(\d{1,2})\s*[.월]\s*(\d{1,2})\s*[.일]", quote)}
+    return f"{m}-{d}" in month_day or (m, d) in {("06", "30"), ("12", "31"), ("03", "31"), ("09", "30")} and y in quote
+
+
+def check_row(row, obj, text, versions=None):
+    """Automatic checks of one extraction against the masked judgment and the article's history.
+
+    status: unparsed | no_anchor | anchor_not_in_text | consistent (the applied version is in force on the
+    anchor date) | consistent_uncertain (it may be: the switch date is a range) | equivalent (another version
+    is in force, but the cited paragraph reads the same as in the applied version: courts cite the last
+    text before the amendment) | inconsistent."""
     plain = squash(text)
     out = {"parsed": obj is not None}
     if obj is None:
         return {**out, "status": "unparsed"}
     events = [e for e in obj["events"] if isinstance(e, dict)]
-    bad = [i for i, e in enumerate(events) if squash(e.get("quote")) not in plain or e.get("date") not in dates_in(e.get("quote") or "")]
+    bad = [i for i, e in enumerate(events) if squash(e.get("quote")) not in plain or not date_ok(e.get("date"), e.get("quote") or "")]
     out.update(events=len(events), bad_events=bad)
     a = obj.get("anchor")
     if not isinstance(a, int) or not 0 <= a < len(events):
         return {**out, "status": "no_anchor"}
+    day = events[a].get("date")
     if a in bad:
-        return {**out, "status": "anchor_not_in_text", "anchor_date": events[a].get("date")}
-    day = events[a]["date"]
-    until = row["applied_until"]
-    inside = row["applied_from"] <= day and (until is None or day < until)
-    return {**out, "status": "consistent" if inside else "inconsistent", "anchor_date": day}
+        return {**out, "status": "anchor_not_in_text", "anchor_date": day}
+    if versions is None:  # the window alone
+        inside = row["applied_from"] <= day and (row["applied_until"] is None or day < row["applied_until"])
+        return {**out, "status": "consistent" if inside else "inconsistent", "anchor_date": day}
+    live = possibly_in_force(versions, day)
+    out.update(anchor_date=day, in_force=[v["id"] for v, _ in live])
+    hit = [c for v, c in live if v["id"] == row["applied"]]
+    if hit:
+        return {**out, "status": "consistent" if hit[0] and len(live) == 1 else "consistent_uncertain"}
+    applied = next(v for v in versions if v["id"] == row["applied"])
+    k = cited_paragraph(row)
+    want = paragraph(applied["text"], k)
+    if live and want is not None and all(paragraph(v["text"], k) == want for v, _ in live):
+        return {**out, "status": "equivalent", "paragraph": k}
+    return {**out, "status": "inconsistent", "paragraph": k}
 
 
 def check(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
     replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
+    timelines = load_timelines({r["article_key"] for r in rows.values()})
     results, sheet = Counter(), []
     for i, row in rows.items():
         if i not in replies:
             continue
         text = mask(body(row["judgment"]))
         obj = parse(replies[i])
-        res = check_row(row, obj, text)
+        res = check_row(row, obj, text, timelines[row["article_key"]])
         results[res["status"]] += 1
         events = obj["events"] if obj else []
         a = obj.get("anchor") if obj else None
@@ -188,11 +258,13 @@ def check(args):
             "id": i, "status": res["status"], "case_no": row["case_no"], "court": row["court"], "decided": row["date"],
             "link": row["source"], "article": article_name(row), "applied_window": f"{row['applied_from']} ~ {row['applied_until'] or ''}",
             "amendment": f"제{row['amendment_no']}호 ({row['amendment_promulgated']} 공포, {row['amendment_effective']} 시행)",
+            "in_force_on_anchor": " ".join(x.split("@")[-1] for x in res.get("in_force", [])),
+            "applied_version": row["applied"].split("@")[-1], "cited_paragraph": res.get("paragraph") or "",
             "anchor_date": anchor.get("date", ""), "anchor_event": anchor.get("event", ""), "anchor_quote": anchor.get("quote", ""),
             "anchor_reason": (obj or {}).get("anchor_reason", ""),
             "events": " | ".join(f"{e.get('date')} {e.get('event')}" for e in events if isinstance(e, dict)),
             "events_ok": "", "anchor_ok": "", "why_differs": "", "note": ""})
-    order = {"inconsistent": 0, "consistent": 1}
+    order = {"inconsistent": 0, "equivalent": 1, "consistent_uncertain": 2, "consistent": 3}
     sheet.sort(key=lambda s: (order.get(s["status"], 2), s["id"]))
     with (DATA / "review.csv").open("w", encoding="utf-8-sig", newline="") as out:
         w = csv.DictWriter(out, fieldnames=list(sheet[0]))
@@ -200,7 +272,18 @@ def check(args):
         w.writerows(sheet)
     print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}")
     print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
-          "(transitional, retroactive, lenity, extraction, other)")
+          "(transitional, retroactive, lenity, extraction, other); equivalent rows: confirm the cited paragraph")
+
+
+def load_timelines(keys):
+    out = {}
+    with (DATA / "timelines.jsonl").open(encoding="utf-8") as f:
+        for line in f:
+            if any(f'"{k}"' in line[:200] for k in keys):
+                t = json.loads(line)
+                if t["article_key"] in keys:
+                    out[t["article_key"]] = t["versions"]
+    return out
 
 
 # --------------------------------------------------------------------------- items
@@ -217,7 +300,7 @@ def history(versions, until):
 def items(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
     replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
-    timelines = {t["article_key"]: t["versions"] for t in read(DATA / "timelines.jsonl")}
+    timelines = load_timelines({r["article_key"] for r in rows.values()})
     with Path(args.review).open(encoding="utf-8-sig") as f:
         verdicts = {r["id"]: r for r in csv.DictReader(f)}
     out, agree = [], Counter()
@@ -226,12 +309,15 @@ def items(args):
             continue
         row, obj = rows[i], parse(replies[i])
         table = history(timelines[row["article_key"]], row["date"])
-        gold = next(k for k, _id, *_ in table if _id == row["applied"])
+        res = check_row(row, obj, mask(body(row["judgment"])), timelines[row["article_key"]])
+        ok = {row["applied"]} | (set(res.get("in_force", [])) if res["status"] in ("equivalent", "consistent_uncertain") else set())
+        gold = [k for k, _id, *_ in table if _id in ok]  # the court's version and any that reads the same then
         events = [e for e in obj["events"] if isinstance(e, dict)]
-        agree[v["status"]] += 1
+        agree["consistent" if v["status"] in ("consistent", "consistent_uncertain", "equivalent") else v["status"]] += 1
         out.append({"id": i, "article": article_name(row), "decided": row["date"], "events": events,
                     "anchor": obj["anchor"], "history": [dict(zip(("version", "id", "promulgated", "effective", "status"), t)) for t in table],
-                    "gold": gold, "rule_agrees": v["status"] == "consistent", "why_differs": v["why_differs"],
+                    "gold": gold, "rule_agrees": v["status"] in ("consistent", "consistent_uncertain", "equivalent"),
+                    "status": v["status"], "why_differs": v["why_differs"],
                     "recent": row["date"] >= "2024"})
     write(DATA / "items.jsonl", out)
     n = len(out)

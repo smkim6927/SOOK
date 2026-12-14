@@ -56,5 +56,33 @@ class ExtractionCheckTests(unittest.TestCase):
         self.assertEqual(S.check_row({**row, "applied_until": None}, {"events": ev, "anchor": 1}, text)["status"], "consistent")
 
 
+class HistoryCheckTests(unittest.TestCase):
+    def v(self, i, lo, hi, text, basis="main_clause"):
+        return {"id": f"a@{i}", "lo": lo, "hi": hi, "text": text, "basis": basis, "promulgated": lo}
+
+    def test_statuses(self):
+        old = "① 기준은 10이다. ② 기한은 30일이다."
+        mid = "① 기준은 10이다. ② 기한은 60일이다."
+        new = "① 기준은 20이다. ② 기한은 60일이다."
+        versions = [self.v(1, "2010-01-01", "2010-01-01", old), self.v(2, "2012-01-01", "2012-01-01", mid),
+                    self.v(3, "2015-01-01", "2015-01-01", new)]
+        row = {"applied": "a@2", "passage": "구 X법(…) 제5조 제1항에 따라", "citation": "구 X법(…) 제5조"}
+        text = "피고는 2013. 5. 1. 처분하였다. 원고는 2011. 3. 2. 신청하였다."
+        ev = lambda d, q: {"events": [{"date": d, "quote": q}], "anchor": 0}  # noqa: E731
+        self.assertEqual(S.check_row(row, ev("2013-05-01", "피고는 2013. 5. 1. 처분하였다."), text, versions)["status"], "consistent")
+        # 2011: v1 is in force; the cited paragraph 1 reads the same as in v2
+        self.assertEqual(S.check_row(row, ev("2011-03-02", "원고는 2011. 3. 2. 신청하였다."), text, versions)["status"], "equivalent")
+        row2 = {**row, "passage": "구 X법(…) 제5조 제2항에 따라"}
+        self.assertEqual(S.check_row(row2, ev("2011-03-02", "원고는 2011. 3. 2. 신청하였다."), text, versions)["status"], "inconsistent")
+        # an unparsed switch date leaves the earlier text possible
+        shaky = versions[:2] + [self.v(3, "2013-01-01", None, new, basis="exception_unparsed")]
+        self.assertEqual(S.check_row(row, ev("2013-05-01", "피고는 2013. 5. 1. 처분하였다."), text, shaky)["status"], "consistent_uncertain")
+
+    def test_relative_dates(self):
+        self.assertTrue(S.date_ok("1995-12-26", "대금 정산이 이루어진 같은 해 12. 26. 무렵"))
+        self.assertTrue(S.date_ok("2011-06-30", "2011년 제1기 부가가치세"))
+        self.assertFalse(S.date_ok("2011-06-29", "2011년 제1기 부가가치세"))
+
+
 if __name__ == "__main__":
     unittest.main()
