@@ -82,5 +82,26 @@ class SolvePromptTests(unittest.TestCase):
         self.assertTrue(jtd_llm.prompt(case, "solve_cot", "en").endswith(jtd_llm.COT["en"]))
 
 
+class PaperExampleTests(unittest.TestCase):
+    """scripts/paper_examples.py: the step-by-step D1 arithmetic reproduces the resolver's decision."""
+
+    def test_derivation_matches_gold(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("paper_examples", "scripts/paper_examples.py")
+        P = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(P)
+        explained = decided = 0
+        for cases in fams("dev", 12):
+            for c in cases:
+                lines = P.derivation(c["input"], c["gold"])
+                d1 = c["gold"]["decisions"]["D1"]
+                self.assertTrue(lines[-1].startswith("- D1") or lines[-2].startswith("- D1"))
+                if d1["label"] != "insufficient":
+                    decided += 1
+                    explained += P.d1_formula(c["input"], c["gold"]) != ""
+        self.assertGreater(decided, 10)
+        self.assertEqual(explained, decided)  # every decided D1 is reproduced by the formula
+
+
 if __name__ == "__main__":
     unittest.main()

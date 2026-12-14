@@ -1,0 +1,2946 @@
+{
+ "chosen": {
+  "figure": "jtdf-test-00117",
+  "apply": "jtdf-test-00246",
+  "twin": "jtd2-test_iid-00212",
+  "twin_clause": "jtd2-test_iid-00172",
+  "ood": {
+   "test_ood_ops": "jtd2-test_ood_ops-00034",
+   "test_ood_depth": "jtd2-test_ood_depth-00066",
+   "test_ood_roles": "jtd2-test_ood_roles-00006",
+   "test_ood_time": "jtd2-test_ood_time-00036",
+   "test_ood_arity": "jtd2-test_ood_arity-00021"
+  }
+ },
+ "statistics": {
+  "v2-train": {
+   "cases": 2400,
+   "families": 1200,
+   "events": 5.7575,
+   "distractors": 3.0058333333333334,
+   "rules": 2.3108333333333335,
+   "versions per rule": 3.55,
+   "clauses": 1.3508333333333333,
+   "unknown date %": 17.666666666666668,
+   "insufficient outputs %": 2.938319572608062,
+   "D1 %": {
+    "grant": 41.7,
+    "grant_capped": 28.2,
+    "insufficient": 3.0,
+    "reject": 27.2
+   },
+   "prompt words": 612.565
+  },
+  "v2-dev": {
+   "cases": 600,
+   "families": 300,
+   "events": 5.616666666666666,
+   "distractors": 2.8966666666666665,
+   "rules": 2.2866666666666666,
+   "versions per rule": 3.5,
+   "clauses": 1.2833333333333334,
+   "unknown date %": 19.0,
+   "insufficient outputs %": 3.3366045142296366,
+   "D1 %": {
+    "grant": 38.5,
+    "grant_capped": 31.5,
+    "insufficient": 4.0,
+    "reject": 26.0
+   },
+   "prompt words": 607.25
+  },
+  "v2-test_iid": {
+   "cases": 600,
+   "families": 300,
+   "events": 5.74,
+   "distractors": 2.9766666666666666,
+   "rules": 2.3366666666666664,
+   "versions per rule": 3.72,
+   "clauses": 1.32,
+   "unknown date %": 15.0,
+   "insufficient outputs %": 2.3010546500479387,
+   "D1 %": {
+    "grant": 36.7,
+    "grant_capped": 32.3,
+    "insufficient": 3.0,
+    "reject": 28.0
+   },
+   "prompt words": 615.6566666666666
+  },
+  "v2-test_ood_ops": {
+   "cases": 300,
+   "families": 150,
+   "events": 7.8533333333333335,
+   "distractors": 3.013333333333333,
+   "rules": 4.06,
+   "versions per rule": 3.66,
+   "clauses": 3.6266666666666665,
+   "unknown date %": 23.333333333333332,
+   "insufficient outputs %": 2.2435897435897436,
+   "D1 %": {
+    "grant": 25.3,
+    "grant_capped": 23.0,
+    "insufficient": 3.3,
+    "reject": 48.3
+   },
+   "prompt words": 749.18
+  },
+  "v2-test_ood_depth": {
+   "cases": 300,
+   "families": 150,
+   "events": 7.3933333333333335,
+   "distractors": 2.8533333333333335,
+   "rules": 4.52,
+   "versions per rule": 3.6533333333333333,
+   "clauses": 4.626666666666667,
+   "unknown date %": 31.333333333333336,
+   "insufficient outputs %": 6.501182033096926,
+   "D1 %": {
+    "grant": 26.7,
+    "grant_capped": 8.0,
+    "insufficient": 6.3,
+    "reject": 59.0
+   },
+   "prompt words": 776.34
+  },
+  "v2-test_ood_roles": {
+   "cases": 300,
+   "families": 150,
+   "events": 5.573333333333333,
+   "distractors": 2.88,
+   "rules": 2.3333333333333335,
+   "versions per rule": 3.36,
+   "clauses": 1.2533333333333334,
+   "unknown date %": 17.333333333333336,
+   "insufficient outputs %": 2.140077821011673,
+   "D1 %": {
+    "grant": 43.7,
+    "grant_capped": 29.0,
+    "insufficient": 2.7,
+    "reject": 24.7
+   },
+   "prompt words": 605.48
+  },
+  "v2-test_ood_time": {
+   "cases": 300,
+   "families": 150,
+   "events": 5.653333333333333,
+   "distractors": 2.96,
+   "rules": 2.3933333333333335,
+   "versions per rule": 3.7133333333333334,
+   "clauses": 1.3066666666666666,
+   "unknown date %": 18.666666666666668,
+   "insufficient outputs %": 4.562737642585551,
+   "D1 %": {
+    "grant": 36.7,
+    "grant_capped": 32.0,
+    "insufficient": 6.0,
+    "reject": 25.3
+   },
+   "prompt words": 617.3266666666667
+  },
+  "v2-test_ood_arity": {
+   "cases": 300,
+   "families": 150,
+   "events": 8.56,
+   "distractors": 3.006666666666667,
+   "rules": 3.16,
+   "versions per rule": 3.64,
+   "clauses": 2.6866666666666665,
+   "unknown date %": 16.0,
+   "insufficient outputs %": 1.361573373676248,
+   "D1 %": {
+    "grant": 36.7,
+    "grant_capped": 24.7,
+    "insufficient": 2.0,
+    "reject": 36.7
+   },
+   "prompt words": 701.2733333333333
+  },
+  "f-train": {
+   "cases": 2400,
+   "families": 600,
+   "events": 6.4383333333333335,
+   "distractors": 3.0416666666666665,
+   "rules": 2.763333333333333,
+   "versions per rule": 3.6266666666666665,
+   "clauses": 1.5583333333333333,
+   "unknown date %": 23.666666666666668,
+   "insufficient outputs %": 27.656850192061462,
+   "D1 %": {
+    "grant": 20.9,
+    "grant_capped": 17.6,
+    "insufficient": 37.2,
+    "reject": 24.2
+   },
+   "prompt words": 649.9616666666667
+  },
+  "f-dev": {
+   "cases": 600,
+   "families": 150,
+   "events": 6.386666666666667,
+   "distractors": 3.02,
+   "rules": 2.7066666666666666,
+   "versions per rule": 3.66,
+   "clauses": 1.5466666666666666,
+   "unknown date %": 18.0,
+   "insufficient outputs %": 26.38888888888889,
+   "D1 %": {
+    "grant": 22.3,
+    "grant_capped": 18.7,
+    "insufficient": 37.0,
+    "reject": 22.0
+   },
+   "prompt words": 646.92
+  },
+  "f-test": {
+   "cases": 1200,
+   "families": 300,
+   "events": 6.506666666666667,
+   "distractors": 3.17,
+   "rules": 2.76,
+   "versions per rule": 3.63,
+   "clauses": 1.57,
+   "unknown date %": 28.333333333333332,
+   "insufficient outputs %": 27.877237851662407,
+   "D1 %": {
+    "grant": 19.8,
+    "grant_capped": 18.6,
+    "insufficient": 35.8,
+    "reject": 25.8
+   },
+   "prompt words": 650.7666666666667
+  },
+  "f-test_ood_ops": {
+   "cases": 600,
+   "families": 150,
+   "events": 7.773333333333333,
+   "distractors": 3.033333333333333,
+   "rules": 4.013333333333334,
+   "versions per rule": 3.5733333333333333,
+   "clauses": 3.58,
+   "unknown date %": 16.666666666666664,
+   "insufficient outputs %": 22.280471821756226,
+   "D1 %": {
+    "grant": 14.2,
+    "grant_capped": 12.2,
+    "insufficient": 30.2,
+    "reject": 43.5
+   },
+   "prompt words": 747.36
+  },
+  "f-test_ood_depth": {
+   "cases": 600,
+   "families": 150,
+   "events": 7.8,
+   "distractors": 3.1866666666666665,
+   "rules": 4.58,
+   "versions per rule": 3.7,
+   "clauses": 4.626666666666667,
+   "unknown date %": 20.666666666666668,
+   "insufficient outputs %": 18.123543123543122,
+   "D1 %": {
+    "grant": 9.0,
+    "grant_capped": 2.8,
+    "insufficient": 18.5,
+    "reject": 69.7
+   },
+   "prompt words": 786.5266666666666
+  },
+  "f-test_ood_roles": {
+   "cases": 600,
+   "families": 150,
+   "events": 6.493333333333333,
+   "distractors": 3.16,
+   "rules": 2.7666666666666666,
+   "versions per rule": 3.6733333333333333,
+   "clauses": 1.68,
+   "unknown date %": 25.333333333333336,
+   "insufficient outputs %": 27.83898305084746,
+   "D1 %": {
+    "grant": 20.5,
+    "grant_capped": 17.8,
+    "insufficient": 33.7,
+    "reject": 28.0
+   },
+   "prompt words": 653.3666666666667
+  },
+  "f-test_ood_time": {
+   "cases": 600,
+   "families": 150,
+   "events": 6.42,
+   "distractors": 3.06,
+   "rules": 2.8133333333333335,
+   "versions per rule": 3.6933333333333334,
+   "clauses": 1.5466666666666666,
+   "unknown date %": 20.666666666666668,
+   "insufficient outputs %": 28.214890016920474,
+   "D1 %": {
+    "grant": 15.8,
+    "grant_capped": 21.3,
+    "insufficient": 39.2,
+    "reject": 23.7
+   },
+   "prompt words": 652.96
+  },
+  "f-test_ood_arity": {
+   "cases": 600,
+   "families": 150,
+   "events": 8.493333333333334,
+   "distractors": 2.94,
+   "rules": 2.82,
+   "versions per rule": 3.7133333333333334,
+   "clauses": 2.513333333333333,
+   "unknown date %": 13.333333333333334,
+   "insufficient outputs %": 23.707592891760903,
+   "D1 %": {
+    "grant": 28.3,
+    "grant_capped": 18.7,
+    "insufficient": 26.0,
+    "reject": 27.0
+   },
+   "prompt words": 692.6066666666667
+  }
+ },
+ "predictions_from": [],
+ "figure_family": {
+  "C00": {
+   "case_id": "jtdf-test-00117-C00",
+   "contrast": "jtdf-test-00117-C01",
+   "edit": null,
+   "factors": {
+    "as_known": false,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 0,
+     "T": 0,
+     "after_cutoff": true,
+     "correction_recorded": "2021-06-01",
+     "cutoff": "2021-05-08",
+     "event": "E1",
+     "from": "2021-02-21",
+     "late": "E3",
+     "revise_R": [
+      "D1",
+      "R2"
+     ],
+     "revise_T": [
+      "R3"
+     ],
+     "to": "2020-12-03"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 0,
+    "missing_rate": 0.0,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:signed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00117",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v3",
+      "R2": "R2.v2",
+      "R3": "R3.v3"
+     }
+    ],
+    "anchors": {
+     "R1": "2021-03-21",
+     "R2": "2021-02-21",
+     "R3": "2021-06-18"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v3"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R2.v1",
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R3.v3"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 0,
+      "label": "reject"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2020-07-07",
+      "2020-12-06"
+     ],
+     "R1.v2": [
+      "2020-12-06",
+      "2021-01-17"
+     ],
+     "R1.v3": [
+      "2021-01-17",
+      null
+     ],
+     "R2.v1": [
+      "2020-01-09",
+      "2021-01-10"
+     ],
+     "R2.v2": [
+      "2021-01-10",
+      "2021-03-23"
+     ],
+     "R2.v3": [
+      "2021-03-23",
+      null
+     ],
+     "R3.v1": [
+      "2019-10-28",
+      "2021-03-27"
+     ],
+     "R3.v2": [
+      "2021-03-27",
+      "2021-06-15"
+     ],
+     "R3.v3": [
+      "2021-06-15",
+      null
+     ]
+    },
+    "known_at": null,
+    "outcomes": {
+     "R1": 60,
+     "R2": false,
+     "R3": 3500
+    },
+    "propagation": {
+     "C1": []
+    },
+    "versions": {
+     "R1": "R1.v3",
+     "R2": "R2.v2",
+     "R3": "R3.v3"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2021-06-01",
+      "target": "E1",
+      "value": "2021-02-21"
+     }
+    ],
+    "events": [
+     {
+      "date": "2021-02-21",
+      "id": "E1",
+      "recorded": "2021-03-02",
+      "type": "approved"
+     },
+     {
+      "date": "2021-03-21",
+      "id": "E2",
+      "recorded": "2021-03-29",
+      "type": "signed"
+     },
+     {
+      "date": "2021-06-18",
+      "id": "E3",
+      "recorded": "2021-06-18",
+      "type": "executed"
+     },
+     {
+      "date": "2021-02-02",
+      "id": "E4",
+      "recorded": "2021-02-06",
+      "type": "hearing"
+     },
+     {
+      "date": "2021-04-04",
+      "id": "E5",
+      "recorded": "2021-04-15",
+      "type": "amended"
+     },
+     {
+      "date": "2021-04-16",
+      "id": "E6",
+      "recorded": "2021-04-28",
+      "type": "visited"
+     }
+    ],
+    "facts": {
+     "base": 6900,
+     "staff": 31
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": null,
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E2",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-07-07",
+        "id": "R1.v1",
+        "promulgated": "2020-06-24",
+        "value": 90
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-12-06",
+        "id": "R1.v2",
+        "promulgated": "2020-10-16",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-17",
+        "id": "R1.v3",
+        "promulgated": "2021-02-04",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E1",
+      "fact": "staff",
+      "id": "R2",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-01-09",
+        "id": "R2.v1",
+        "promulgated": "2019-11-26",
+        "value": 21
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-10",
+        "id": "R2.v2",
+        "promulgated": "2020-11-26",
+        "value": 43
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-23",
+        "id": "R2.v3",
+        "promulgated": "2021-02-12",
+        "value": 34
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R3",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-10-28",
+        "id": "R3.v1",
+        "promulgated": "2019-08-13",
+        "value": 4800
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-27",
+        "id": "R3.v2",
+        "promulgated": "2021-02-07",
+        "value": 3900
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-06-15",
+        "id": "R3.v3",
+        "promulgated": "2021-04-29",
+        "value": 3500
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 31\nbase quantity = 6,900 units\n## Events\nE1: event K on 2021-02-21; logged 2021-03-02\nE2: event D on 2021-03-21; logged 2021-03-29\nE3: event T on 2021-06-18; logged 2021-06-18\nE4: event N on 2021-02-02; logged 2021-02-06\nE5: event G on 2021-04-04; logged 2021-04-15\nE6: event J on 2021-04-16; logged 2021-04-28\n## Rules\nR1: multiplier; select the version in force at event D (E2)\n  R1.v1: effective 2020-07-07, issued 2020-06-24, value 90%\n  R1.v2: effective 2020-12-06, issued 2020-10-16, value 80%\n  R1.v3: effective 2021-01-17, issued 2021-02-04, value 60%\nR2: condition on attribute Q; select the version in force at event K (E1)\n  R2.v1: effective 2020-01-09, issued 2019-11-26, value 21\n  R2.v2: effective 2021-01-10, issued 2020-11-26, value 43\n  R2.v3: effective 2021-03-23, issued 2021-02-12, value 34\nR3: upper bound; select the version in force at event T (E3)\n  R3.v1: effective 2019-10-28, issued 2019-08-13, value 4,800 units\n  R3.v2: effective 2021-03-27, issued 2021-02-07, value 3,900 units\n  R3.v3: effective 2021-06-15, issued 2021-04-29, value 3,500 units\n## Corrections\nC1 (logged 2021-06-01): date of E1 := 2021-02-21\n## Query\nUse all records.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 31\n기준량 = 6,900 단위\n## 사건\nE1: 사건 K, 2021-02-21 발생, 2021-03-02 기록\nE2: 사건 D, 2021-03-21 발생, 2021-03-29 기록\nE3: 사건 T, 2021-06-18 발생, 2021-06-18 기록\nE4: 사건 N, 2021-02-02 발생, 2021-02-06 기록\nE5: 사건 G, 2021-04-04 발생, 2021-04-15 기록\nE6: 사건 J, 2021-04-16 발생, 2021-04-28 기록\n## 규칙\nR1: 배율; 사건 D(E2) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2020-07-07 시행, 2020-06-24 공포, 값 90%\n  R1.v2: 2020-12-06 시행, 2020-10-16 공포, 값 80%\n  R1.v3: 2021-01-17 시행, 2021-02-04 공포, 값 60%\nR2: 속성 Q 조건; 사건 K(E1) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2020-01-09 시행, 2019-11-26 공포, 값 21\n  R2.v2: 2021-01-10 시행, 2020-11-26 공포, 값 43\n  R2.v3: 2021-03-23 시행, 2021-02-12 공포, 값 34\nR3: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-10-28 시행, 2019-08-13 공포, 값 4,800 단위\n  R3.v2: 2021-03-27 시행, 2021-02-07 공포, 값 3,900 단위\n  R3.v3: 2021-06-15 시행, 2021-04-29 공포, 값 3,500 단위\n## 정정\nC1(2021-06-01 기록): E1의 일자 := 2021-02-21\n## 질의\n모든 기록을 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00117-C01",
+    "T": "jtdf-test-00117-C10"
+   },
+   "split": "test",
+   "variant": "C00"
+  },
+  "C01": {
+   "case_id": "jtdf-test-00117-C01",
+   "contrast": "jtdf-test-00117-C00",
+   "edit": null,
+   "factors": {
+    "as_known": false,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 1,
+     "T": 0,
+     "after_cutoff": true,
+     "correction_recorded": "2021-06-01",
+     "cutoff": "2021-05-08",
+     "event": "E1",
+     "from": "2021-02-21",
+     "late": "E3",
+     "revise_R": [
+      "D1",
+      "R2"
+     ],
+     "revise_T": [
+      "D1",
+      "R2",
+      "R3"
+     ],
+     "to": "2020-12-03"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 0,
+    "missing_rate": 0.0,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:signed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00117",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v3",
+      "R2": "R2.v1",
+      "R3": "R3.v3"
+     }
+    ],
+    "anchors": {
+     "R1": "2021-03-21",
+     "R2": "2020-12-03",
+     "R3": "2021-06-18"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v3"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R2.v1"
+      ],
+      "rule": "R2",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R2.v1"
+      ],
+      "rule": "R2",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R3.v3"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 3500,
+      "label": "grant_capped"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2020-07-07",
+      "2020-12-06"
+     ],
+     "R1.v2": [
+      "2020-12-06",
+      "2021-01-17"
+     ],
+     "R1.v3": [
+      "2021-01-17",
+      null
+     ],
+     "R2.v1": [
+      "2020-01-09",
+      "2021-01-10"
+     ],
+     "R2.v2": [
+      "2021-01-10",
+      "2021-03-23"
+     ],
+     "R2.v3": [
+      "2021-03-23",
+      null
+     ],
+     "R3.v1": [
+      "2019-10-28",
+      "2021-03-27"
+     ],
+     "R3.v2": [
+      "2021-03-27",
+      "2021-06-15"
+     ],
+     "R3.v3": [
+      "2021-06-15",
+      null
+     ]
+    },
+    "known_at": null,
+    "outcomes": {
+     "R1": 60,
+     "R2": true,
+     "R3": 3500
+    },
+    "propagation": {
+     "C1": [
+      "D1",
+      "R2"
+     ]
+    },
+    "versions": {
+     "R1": "R1.v3",
+     "R2": "R2.v1",
+     "R3": "R3.v3"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2021-06-01",
+      "target": "E1",
+      "value": "2020-12-03"
+     }
+    ],
+    "events": [
+     {
+      "date": "2021-02-21",
+      "id": "E1",
+      "recorded": "2021-03-02",
+      "type": "approved"
+     },
+     {
+      "date": "2021-03-21",
+      "id": "E2",
+      "recorded": "2021-03-29",
+      "type": "signed"
+     },
+     {
+      "date": "2021-06-18",
+      "id": "E3",
+      "recorded": "2021-06-18",
+      "type": "executed"
+     },
+     {
+      "date": "2021-02-02",
+      "id": "E4",
+      "recorded": "2021-02-06",
+      "type": "hearing"
+     },
+     {
+      "date": "2021-04-04",
+      "id": "E5",
+      "recorded": "2021-04-15",
+      "type": "amended"
+     },
+     {
+      "date": "2021-04-16",
+      "id": "E6",
+      "recorded": "2021-04-28",
+      "type": "visited"
+     }
+    ],
+    "facts": {
+     "base": 6900,
+     "staff": 31
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": null,
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E2",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-07-07",
+        "id": "R1.v1",
+        "promulgated": "2020-06-24",
+        "value": 90
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-12-06",
+        "id": "R1.v2",
+        "promulgated": "2020-10-16",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-17",
+        "id": "R1.v3",
+        "promulgated": "2021-02-04",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E1",
+      "fact": "staff",
+      "id": "R2",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-01-09",
+        "id": "R2.v1",
+        "promulgated": "2019-11-26",
+        "value": 21
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-10",
+        "id": "R2.v2",
+        "promulgated": "2020-11-26",
+        "value": 43
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-23",
+        "id": "R2.v3",
+        "promulgated": "2021-02-12",
+        "value": 34
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R3",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-10-28",
+        "id": "R3.v1",
+        "promulgated": "2019-08-13",
+        "value": 4800
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-27",
+        "id": "R3.v2",
+        "promulgated": "2021-02-07",
+        "value": 3900
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-06-15",
+        "id": "R3.v3",
+        "promulgated": "2021-04-29",
+        "value": 3500
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 31\nbase quantity = 6,900 units\n## Events\nE1: event K on 2021-02-21; logged 2021-03-02\nE2: event D on 2021-03-21; logged 2021-03-29\nE3: event T on 2021-06-18; logged 2021-06-18\nE4: event N on 2021-02-02; logged 2021-02-06\nE5: event G on 2021-04-04; logged 2021-04-15\nE6: event J on 2021-04-16; logged 2021-04-28\n## Rules\nR1: multiplier; select the version in force at event D (E2)\n  R1.v1: effective 2020-07-07, issued 2020-06-24, value 90%\n  R1.v2: effective 2020-12-06, issued 2020-10-16, value 80%\n  R1.v3: effective 2021-01-17, issued 2021-02-04, value 60%\nR2: condition on attribute Q; select the version in force at event K (E1)\n  R2.v1: effective 2020-01-09, issued 2019-11-26, value 21\n  R2.v2: effective 2021-01-10, issued 2020-11-26, value 43\n  R2.v3: effective 2021-03-23, issued 2021-02-12, value 34\nR3: upper bound; select the version in force at event T (E3)\n  R3.v1: effective 2019-10-28, issued 2019-08-13, value 4,800 units\n  R3.v2: effective 2021-03-27, issued 2021-02-07, value 3,900 units\n  R3.v3: effective 2021-06-15, issued 2021-04-29, value 3,500 units\n## Corrections\nC1 (logged 2021-06-01): date of E1 := 2020-12-03\n## Query\nUse all records.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 31\n기준량 = 6,900 단위\n## 사건\nE1: 사건 K, 2021-02-21 발생, 2021-03-02 기록\nE2: 사건 D, 2021-03-21 발생, 2021-03-29 기록\nE3: 사건 T, 2021-06-18 발생, 2021-06-18 기록\nE4: 사건 N, 2021-02-02 발생, 2021-02-06 기록\nE5: 사건 G, 2021-04-04 발생, 2021-04-15 기록\nE6: 사건 J, 2021-04-16 발생, 2021-04-28 기록\n## 규칙\nR1: 배율; 사건 D(E2) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2020-07-07 시행, 2020-06-24 공포, 값 90%\n  R1.v2: 2020-12-06 시행, 2020-10-16 공포, 값 80%\n  R1.v3: 2021-01-17 시행, 2021-02-04 공포, 값 60%\nR2: 속성 Q 조건; 사건 K(E1) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2020-01-09 시행, 2019-11-26 공포, 값 21\n  R2.v2: 2021-01-10 시행, 2020-11-26 공포, 값 43\n  R2.v3: 2021-03-23 시행, 2021-02-12 공포, 값 34\nR3: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-10-28 시행, 2019-08-13 공포, 값 4,800 단위\n  R3.v2: 2021-03-27 시행, 2021-02-07 공포, 값 3,900 단위\n  R3.v3: 2021-06-15 시행, 2021-04-29 공포, 값 3,500 단위\n## 정정\nC1(2021-06-01 기록): E1의 일자 := 2020-12-03\n## 질의\n모든 기록을 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00117-C00",
+    "T": "jtdf-test-00117-C11"
+   },
+   "split": "test",
+   "variant": "C01"
+  },
+  "C10": {
+   "case_id": "jtdf-test-00117-C10",
+   "contrast": "jtdf-test-00117-C11",
+   "edit": null,
+   "factors": {
+    "as_known": true,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 0,
+     "T": 1,
+     "after_cutoff": true,
+     "correction_recorded": "2021-06-01",
+     "cutoff": "2021-05-08",
+     "event": "E1",
+     "from": "2021-02-21",
+     "late": "E3",
+     "revise_R": [],
+     "revise_T": [
+      "R3"
+     ],
+     "to": "2020-12-03"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 0,
+    "missing_rate": 0.0,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:signed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00117",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v3",
+      "R2": "R2.v2",
+      "R3": "insufficient"
+     }
+    ],
+    "anchors": {
+     "R1": "2021-03-21",
+     "R2": "2021-02-21",
+     "R3": "insufficient"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v3"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R2.v1",
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 0,
+      "label": "reject"
+     }
+    },
+    "evidence": [
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2020-07-07",
+      "2020-12-06"
+     ],
+     "R1.v2": [
+      "2020-12-06",
+      "2021-01-17"
+     ],
+     "R1.v3": [
+      "2021-01-17",
+      null
+     ],
+     "R2.v1": [
+      "2020-01-09",
+      "2021-01-10"
+     ],
+     "R2.v2": [
+      "2021-01-10",
+      "2021-03-23"
+     ],
+     "R2.v3": [
+      "2021-03-23",
+      null
+     ],
+     "R3.v1": [
+      "2019-10-28",
+      "2021-03-27"
+     ],
+     "R3.v2": [
+      "2021-03-27",
+      "2021-06-15"
+     ],
+     "R3.v3": [
+      "2021-06-15",
+      null
+     ]
+    },
+    "known_at": "2021-05-08",
+    "outcomes": {
+     "R1": 60,
+     "R2": false,
+     "R3": "insufficient"
+    },
+    "propagation": {},
+    "versions": {
+     "R1": "R1.v3",
+     "R2": "R2.v2",
+     "R3": "insufficient"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2021-06-01",
+      "target": "E1",
+      "value": "2021-02-21"
+     }
+    ],
+    "events": [
+     {
+      "date": "2021-02-21",
+      "id": "E1",
+      "recorded": "2021-03-02",
+      "type": "approved"
+     },
+     {
+      "date": "2021-03-21",
+      "id": "E2",
+      "recorded": "2021-03-29",
+      "type": "signed"
+     },
+     {
+      "date": "2021-06-18",
+      "id": "E3",
+      "recorded": "2021-06-18",
+      "type": "executed"
+     },
+     {
+      "date": "2021-02-02",
+      "id": "E4",
+      "recorded": "2021-02-06",
+      "type": "hearing"
+     },
+     {
+      "date": "2021-04-04",
+      "id": "E5",
+      "recorded": "2021-04-15",
+      "type": "amended"
+     },
+     {
+      "date": "2021-04-16",
+      "id": "E6",
+      "recorded": "2021-04-28",
+      "type": "visited"
+     }
+    ],
+    "facts": {
+     "base": 6900,
+     "staff": 31
+    },
+    "question": {
+     "corrections": [],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": "2021-05-08",
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E2",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-07-07",
+        "id": "R1.v1",
+        "promulgated": "2020-06-24",
+        "value": 90
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-12-06",
+        "id": "R1.v2",
+        "promulgated": "2020-10-16",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-17",
+        "id": "R1.v3",
+        "promulgated": "2021-02-04",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E1",
+      "fact": "staff",
+      "id": "R2",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-01-09",
+        "id": "R2.v1",
+        "promulgated": "2019-11-26",
+        "value": 21
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-10",
+        "id": "R2.v2",
+        "promulgated": "2020-11-26",
+        "value": 43
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-23",
+        "id": "R2.v3",
+        "promulgated": "2021-02-12",
+        "value": 34
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R3",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-10-28",
+        "id": "R3.v1",
+        "promulgated": "2019-08-13",
+        "value": 4800
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-27",
+        "id": "R3.v2",
+        "promulgated": "2021-02-07",
+        "value": 3900
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-06-15",
+        "id": "R3.v3",
+        "promulgated": "2021-04-29",
+        "value": 3500
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 31\nbase quantity = 6,900 units\n## Events\nE1: event K on 2021-02-21; logged 2021-03-02\nE2: event D on 2021-03-21; logged 2021-03-29\nE3: event T on 2021-06-18; logged 2021-06-18\nE4: event N on 2021-02-02; logged 2021-02-06\nE5: event G on 2021-04-04; logged 2021-04-15\nE6: event J on 2021-04-16; logged 2021-04-28\n## Rules\nR1: multiplier; select the version in force at event D (E2)\n  R1.v1: effective 2020-07-07, issued 2020-06-24, value 90%\n  R1.v2: effective 2020-12-06, issued 2020-10-16, value 80%\n  R1.v3: effective 2021-01-17, issued 2021-02-04, value 60%\nR2: condition on attribute Q; select the version in force at event K (E1)\n  R2.v1: effective 2020-01-09, issued 2019-11-26, value 21\n  R2.v2: effective 2021-01-10, issued 2020-11-26, value 43\n  R2.v3: effective 2021-03-23, issued 2021-02-12, value 34\nR3: upper bound; select the version in force at event T (E3)\n  R3.v1: effective 2019-10-28, issued 2019-08-13, value 4,800 units\n  R3.v2: effective 2021-03-27, issued 2021-02-07, value 3,900 units\n  R3.v3: effective 2021-06-15, issued 2021-04-29, value 3,500 units\n## Corrections\nC1 (logged 2021-06-01): date of E1 := 2021-02-21\n## Query\nUse only records logged on or before 2021-05-08.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: none",
+    "ko": "## 속성\n속성 Q = 31\n기준량 = 6,900 단위\n## 사건\nE1: 사건 K, 2021-02-21 발생, 2021-03-02 기록\nE2: 사건 D, 2021-03-21 발생, 2021-03-29 기록\nE3: 사건 T, 2021-06-18 발생, 2021-06-18 기록\nE4: 사건 N, 2021-02-02 발생, 2021-02-06 기록\nE5: 사건 G, 2021-04-04 발생, 2021-04-15 기록\nE6: 사건 J, 2021-04-16 발생, 2021-04-28 기록\n## 규칙\nR1: 배율; 사건 D(E2) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2020-07-07 시행, 2020-06-24 공포, 값 90%\n  R1.v2: 2020-12-06 시행, 2020-10-16 공포, 값 80%\n  R1.v3: 2021-01-17 시행, 2021-02-04 공포, 값 60%\nR2: 속성 Q 조건; 사건 K(E1) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2020-01-09 시행, 2019-11-26 공포, 값 21\n  R2.v2: 2021-01-10 시행, 2020-11-26 공포, 값 43\n  R2.v3: 2021-03-23 시행, 2021-02-12 공포, 값 34\nR3: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-10-28 시행, 2019-08-13 공포, 값 4,800 단위\n  R3.v2: 2021-03-27 시행, 2021-02-07 공포, 값 3,900 단위\n  R3.v3: 2021-06-15 시행, 2021-04-29 공포, 값 3,500 단위\n## 정정\nC1(2021-06-01 기록): E1의 일자 := 2021-02-21\n## 질의\n2021-05-08까지 기록된 것만 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: 없음"
+   },
+   "siblings": {
+    "R": "jtdf-test-00117-C11",
+    "T": "jtdf-test-00117-C00"
+   },
+   "split": "test",
+   "variant": "C10"
+  },
+  "C11": {
+   "case_id": "jtdf-test-00117-C11",
+   "contrast": "jtdf-test-00117-C10",
+   "edit": null,
+   "factors": {
+    "as_known": true,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 1,
+     "T": 1,
+     "after_cutoff": true,
+     "correction_recorded": "2021-06-01",
+     "cutoff": "2021-05-08",
+     "event": "E1",
+     "from": "2021-02-21",
+     "late": "E3",
+     "revise_R": [],
+     "revise_T": [
+      "D1",
+      "R2",
+      "R3"
+     ],
+     "to": "2020-12-03"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 0,
+    "missing_rate": 0.0,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:signed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00117",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v3",
+      "R2": "R2.v2",
+      "R3": "insufficient"
+     }
+    ],
+    "anchors": {
+     "R1": "2021-03-21",
+     "R2": "2021-02-21",
+     "R3": "insufficient"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v3"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R2.v1",
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R2.v2"
+      ],
+      "rule": "R2",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 0,
+      "label": "reject"
+     }
+    },
+    "evidence": [
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2020-07-07",
+      "2020-12-06"
+     ],
+     "R1.v2": [
+      "2020-12-06",
+      "2021-01-17"
+     ],
+     "R1.v3": [
+      "2021-01-17",
+      null
+     ],
+     "R2.v1": [
+      "2020-01-09",
+      "2021-01-10"
+     ],
+     "R2.v2": [
+      "2021-01-10",
+      "2021-03-23"
+     ],
+     "R2.v3": [
+      "2021-03-23",
+      null
+     ],
+     "R3.v1": [
+      "2019-10-28",
+      "2021-03-27"
+     ],
+     "R3.v2": [
+      "2021-03-27",
+      "2021-06-15"
+     ],
+     "R3.v3": [
+      "2021-06-15",
+      null
+     ]
+    },
+    "known_at": "2021-05-08",
+    "outcomes": {
+     "R1": 60,
+     "R2": false,
+     "R3": "insufficient"
+    },
+    "propagation": {},
+    "versions": {
+     "R1": "R1.v3",
+     "R2": "R2.v2",
+     "R3": "insufficient"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2021-06-01",
+      "target": "E1",
+      "value": "2020-12-03"
+     }
+    ],
+    "events": [
+     {
+      "date": "2021-02-21",
+      "id": "E1",
+      "recorded": "2021-03-02",
+      "type": "approved"
+     },
+     {
+      "date": "2021-03-21",
+      "id": "E2",
+      "recorded": "2021-03-29",
+      "type": "signed"
+     },
+     {
+      "date": "2021-06-18",
+      "id": "E3",
+      "recorded": "2021-06-18",
+      "type": "executed"
+     },
+     {
+      "date": "2021-02-02",
+      "id": "E4",
+      "recorded": "2021-02-06",
+      "type": "hearing"
+     },
+     {
+      "date": "2021-04-04",
+      "id": "E5",
+      "recorded": "2021-04-15",
+      "type": "amended"
+     },
+     {
+      "date": "2021-04-16",
+      "id": "E6",
+      "recorded": "2021-04-28",
+      "type": "visited"
+     }
+    ],
+    "facts": {
+     "base": 6900,
+     "staff": 31
+    },
+    "question": {
+     "corrections": [],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": "2021-05-08",
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E2",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-07-07",
+        "id": "R1.v1",
+        "promulgated": "2020-06-24",
+        "value": 90
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-12-06",
+        "id": "R1.v2",
+        "promulgated": "2020-10-16",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-17",
+        "id": "R1.v3",
+        "promulgated": "2021-02-04",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E1",
+      "fact": "staff",
+      "id": "R2",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2020-01-09",
+        "id": "R2.v1",
+        "promulgated": "2019-11-26",
+        "value": 21
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-01-10",
+        "id": "R2.v2",
+        "promulgated": "2020-11-26",
+        "value": 43
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-23",
+        "id": "R2.v3",
+        "promulgated": "2021-02-12",
+        "value": 34
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R3",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-10-28",
+        "id": "R3.v1",
+        "promulgated": "2019-08-13",
+        "value": 4800
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-03-27",
+        "id": "R3.v2",
+        "promulgated": "2021-02-07",
+        "value": 3900
+       },
+       {
+        "clause": null,
+        "effective_from": "2021-06-15",
+        "id": "R3.v3",
+        "promulgated": "2021-04-29",
+        "value": 3500
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 31\nbase quantity = 6,900 units\n## Events\nE1: event K on 2021-02-21; logged 2021-03-02\nE2: event D on 2021-03-21; logged 2021-03-29\nE3: event T on 2021-06-18; logged 2021-06-18\nE4: event N on 2021-02-02; logged 2021-02-06\nE5: event G on 2021-04-04; logged 2021-04-15\nE6: event J on 2021-04-16; logged 2021-04-28\n## Rules\nR1: multiplier; select the version in force at event D (E2)\n  R1.v1: effective 2020-07-07, issued 2020-06-24, value 90%\n  R1.v2: effective 2020-12-06, issued 2020-10-16, value 80%\n  R1.v3: effective 2021-01-17, issued 2021-02-04, value 60%\nR2: condition on attribute Q; select the version in force at event K (E1)\n  R2.v1: effective 2020-01-09, issued 2019-11-26, value 21\n  R2.v2: effective 2021-01-10, issued 2020-11-26, value 43\n  R2.v3: effective 2021-03-23, issued 2021-02-12, value 34\nR3: upper bound; select the version in force at event T (E3)\n  R3.v1: effective 2019-10-28, issued 2019-08-13, value 4,800 units\n  R3.v2: effective 2021-03-27, issued 2021-02-07, value 3,900 units\n  R3.v3: effective 2021-06-15, issued 2021-04-29, value 3,500 units\n## Corrections\nC1 (logged 2021-06-01): date of E1 := 2020-12-03\n## Query\nUse only records logged on or before 2021-05-08.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: none",
+    "ko": "## 속성\n속성 Q = 31\n기준량 = 6,900 단위\n## 사건\nE1: 사건 K, 2021-02-21 발생, 2021-03-02 기록\nE2: 사건 D, 2021-03-21 발생, 2021-03-29 기록\nE3: 사건 T, 2021-06-18 발생, 2021-06-18 기록\nE4: 사건 N, 2021-02-02 발생, 2021-02-06 기록\nE5: 사건 G, 2021-04-04 발생, 2021-04-15 기록\nE6: 사건 J, 2021-04-16 발생, 2021-04-28 기록\n## 규칙\nR1: 배율; 사건 D(E2) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2020-07-07 시행, 2020-06-24 공포, 값 90%\n  R1.v2: 2020-12-06 시행, 2020-10-16 공포, 값 80%\n  R1.v3: 2021-01-17 시행, 2021-02-04 공포, 값 60%\nR2: 속성 Q 조건; 사건 K(E1) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2020-01-09 시행, 2019-11-26 공포, 값 21\n  R2.v2: 2021-01-10 시행, 2020-11-26 공포, 값 43\n  R2.v3: 2021-03-23 시행, 2021-02-12 공포, 값 34\nR3: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-10-28 시행, 2019-08-13 공포, 값 4,800 단위\n  R3.v2: 2021-03-27 시행, 2021-02-07 공포, 값 3,900 단위\n  R3.v3: 2021-06-15 시행, 2021-04-29 공포, 값 3,500 단위\n## 정정\nC1(2021-06-01 기록): E1의 일자 := 2020-12-03\n## 질의\n2021-05-08까지 기록된 것만 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: 없음"
+   },
+   "siblings": {
+    "R": "jtdf-test-00117-C10",
+    "T": "jtdf-test-00117-C01"
+   },
+   "split": "test",
+   "variant": "C11"
+  }
+ },
+ "apply_family": {
+  "C00": {
+   "case_id": "jtdf-test-00246-C00",
+   "contrast": "jtdf-test-00246-C01",
+   "edit": null,
+   "factors": {
+    "as_known": false,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 0,
+     "T": 0,
+     "after_cutoff": false,
+     "correction_recorded": "2020-10-14",
+     "cutoff": "2020-10-18",
+     "event": "E2",
+     "from": "2020-08-06",
+     "late": "E1",
+     "revise_R": [
+      "D1",
+      "R3"
+     ],
+     "revise_T": [
+      "R1"
+     ],
+     "to": "2020-06-17"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 1,
+    "missing_rate": 0.15,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:filed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00246",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v2",
+      "R2": "insufficient",
+      "R3": "R3.v3"
+     }
+    ],
+    "anchors": {
+     "R1": "2020-06-06",
+     "R2": "insufficient",
+     "R3": "2020-08-06"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v1",
+       "R1.v2"
+      ],
+      "rule": "R1",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R1.v2"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R3.v3"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": null,
+      "label": "insufficient"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2019-11-28",
+      "2020-05-09"
+     ],
+     "R1.v2": [
+      "2020-05-09",
+      "2020-07-12"
+     ],
+     "R1.v3": [
+      "2020-07-12",
+      null
+     ],
+     "R2.v1": [
+      "2019-11-13",
+      "2020-07-26"
+     ],
+     "R2.v2": [
+      "2020-07-26",
+      "2020-10-11"
+     ],
+     "R2.v3": [
+      "2020-10-11",
+      null
+     ],
+     "R3.v1": [
+      "2019-04-08",
+      "2020-06-11"
+     ],
+     "R3.v2": [
+      "2020-06-11",
+      "2020-07-12"
+     ],
+     "R3.v3": [
+      "2020-07-12",
+      null
+     ]
+    },
+    "known_at": null,
+    "outcomes": {
+     "R1": 30,
+     "R2": "insufficient",
+     "R3": true
+    },
+    "propagation": {
+     "C1": []
+    },
+    "versions": {
+     "R1": "R1.v2",
+     "R2": "insufficient",
+     "R3": "R3.v3"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2020-10-14",
+      "target": "E2",
+      "value": "2020-08-06"
+     }
+    ],
+    "events": [
+     {
+      "date": "2020-06-06",
+      "id": "E1",
+      "recorded": "2020-11-11",
+      "type": "filed"
+     },
+     {
+      "date": "2020-08-06",
+      "id": "E2",
+      "recorded": "2020-08-12",
+      "type": "approved"
+     },
+     {
+      "date": null,
+      "id": "E3",
+      "recorded": "2020-09-02",
+      "type": "executed"
+     },
+     {
+      "date": "2020-10-11",
+      "id": "E4",
+      "recorded": "2020-10-11",
+      "type": "violation"
+     },
+     {
+      "date": "2020-06-04",
+      "id": "E5",
+      "recorded": "2020-06-07",
+      "type": "notified"
+     },
+     {
+      "date": "2020-06-15",
+      "id": "E6",
+      "recorded": "2020-06-26",
+      "type": "objected"
+     }
+    ],
+    "facts": {
+     "base": 2400,
+     "staff": 30
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": null,
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E1",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-28",
+        "id": "R1.v1",
+        "promulgated": "2019-10-03",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-05-09",
+        "id": "R1.v2",
+        "promulgated": "2020-03-03",
+        "value": 30
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R1.v3",
+        "promulgated": "2020-08-13",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R2",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-13",
+        "id": "R2.v1",
+        "promulgated": "2019-09-10",
+        "value": 2000
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-26",
+        "id": "R2.v2",
+        "promulgated": "2020-06-17",
+        "value": 700
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-10-11",
+        "id": "R2.v3",
+        "promulgated": "2020-08-10",
+        "value": 1400
+       }
+      ]
+     },
+     {
+      "anchor": "E2",
+      "fact": "staff",
+      "id": "R3",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-04-08",
+        "id": "R3.v1",
+        "promulgated": "2019-01-13",
+        "value": 35
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-06-11",
+        "id": "R3.v2",
+        "promulgated": "2020-03-17",
+        "value": 34
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R3.v3",
+        "promulgated": "2020-08-13",
+        "value": 22
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 30\nbase quantity = 2,400 units\n## Events\nE1: event Q on 2020-06-06; logged 2020-11-11\nE2: event K on 2020-08-06; logged 2020-08-12\nE3: event T on an unknown date; logged 2020-09-02\nE4: event A on 2020-10-11; logged 2020-10-11\nE5: event B on 2020-06-04; logged 2020-06-07\nE6: event P on 2020-06-15; logged 2020-06-26\n## Rules\nR1: multiplier; select the version in force at event Q (E1)\n  R1.v1: effective 2019-11-28, issued 2019-10-03, value 80%\n  R1.v2: effective 2020-05-09, issued 2020-03-03, value 30%\n  R1.v3: effective 2020-07-12, issued 2020-08-13, value 60%\nR2: upper bound; select the version in force at event T (E3)\n  R2.v1: effective 2019-11-13, issued 2019-09-10, value 2,000 units\n  R2.v2: effective 2020-07-26, issued 2020-06-17, value 700 units\n  R2.v3: effective 2020-10-11, issued 2020-08-10, value 1,400 units\nR3: condition on attribute Q; select the version in force at event K (E2)\n  R3.v1: effective 2019-04-08, issued 2019-01-13, value 35\n  R3.v2: effective 2020-06-11, issued 2020-03-17, value 34\n  R3.v3: effective 2020-07-12, issued 2020-08-13, value 22\n## Corrections\nC1 (logged 2020-10-14): date of E2 := 2020-08-06\n## Query\nUse all records.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 30\n기준량 = 2,400 단위\n## 사건\nE1: 사건 Q, 2020-06-06 발생, 2020-11-11 기록\nE2: 사건 K, 2020-08-06 발생, 2020-08-12 기록\nE3: 사건 T, 발생일 미상, 2020-09-02 기록\nE4: 사건 A, 2020-10-11 발생, 2020-10-11 기록\nE5: 사건 B, 2020-06-04 발생, 2020-06-07 기록\nE6: 사건 P, 2020-06-15 발생, 2020-06-26 기록\n## 규칙\nR1: 배율; 사건 Q(E1) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2019-11-28 시행, 2019-10-03 공포, 값 80%\n  R1.v2: 2020-05-09 시행, 2020-03-03 공포, 값 30%\n  R1.v3: 2020-07-12 시행, 2020-08-13 공포, 값 60%\nR2: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2019-11-13 시행, 2019-09-10 공포, 값 2,000 단위\n  R2.v2: 2020-07-26 시행, 2020-06-17 공포, 값 700 단위\n  R2.v3: 2020-10-11 시행, 2020-08-10 공포, 값 1,400 단위\nR3: 속성 Q 조건; 사건 K(E2) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-04-08 시행, 2019-01-13 공포, 값 35\n  R3.v2: 2020-06-11 시행, 2020-03-17 공포, 값 34\n  R3.v3: 2020-07-12 시행, 2020-08-13 공포, 값 22\n## 정정\nC1(2020-10-14 기록): E2의 일자 := 2020-08-06\n## 질의\n모든 기록을 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00246-C01",
+    "T": "jtdf-test-00246-C10"
+   },
+   "split": "test",
+   "variant": "C00"
+  },
+  "C01": {
+   "case_id": "jtdf-test-00246-C01",
+   "contrast": "jtdf-test-00246-C00",
+   "edit": null,
+   "factors": {
+    "as_known": false,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 1,
+     "T": 0,
+     "after_cutoff": false,
+     "correction_recorded": "2020-10-14",
+     "cutoff": "2020-10-18",
+     "event": "E2",
+     "from": "2020-08-06",
+     "late": "E1",
+     "revise_R": [
+      "D1",
+      "R3"
+     ],
+     "revise_T": [
+      "R1"
+     ],
+     "to": "2020-06-17"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 1,
+    "missing_rate": 0.15,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:filed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00246",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "R1.v2",
+      "R2": "insufficient",
+      "R3": "R3.v2"
+     }
+    ],
+    "anchors": {
+     "R1": "2020-06-06",
+     "R2": "insufficient",
+     "R3": "2020-06-17"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R1.v1",
+       "R1.v2"
+      ],
+      "rule": "R1",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R1.v2"
+      ],
+      "rule": "R1",
+      "type": "interval"
+     },
+     {
+      "allowed": [
+       "R3.v1",
+       "R3.v2"
+      ],
+      "rule": "R3",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R3.v2"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 0,
+      "label": "reject"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2019-11-28",
+      "2020-05-09"
+     ],
+     "R1.v2": [
+      "2020-05-09",
+      "2020-07-12"
+     ],
+     "R1.v3": [
+      "2020-07-12",
+      null
+     ],
+     "R2.v1": [
+      "2019-11-13",
+      "2020-07-26"
+     ],
+     "R2.v2": [
+      "2020-07-26",
+      "2020-10-11"
+     ],
+     "R2.v3": [
+      "2020-10-11",
+      null
+     ],
+     "R3.v1": [
+      "2019-04-08",
+      "2020-06-11"
+     ],
+     "R3.v2": [
+      "2020-06-11",
+      "2020-07-12"
+     ],
+     "R3.v3": [
+      "2020-07-12",
+      null
+     ]
+    },
+    "known_at": null,
+    "outcomes": {
+     "R1": 30,
+     "R2": "insufficient",
+     "R3": false
+    },
+    "propagation": {
+     "C1": [
+      "D1",
+      "R3"
+     ]
+    },
+    "versions": {
+     "R1": "R1.v2",
+     "R2": "insufficient",
+     "R3": "R3.v2"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2020-10-14",
+      "target": "E2",
+      "value": "2020-06-17"
+     }
+    ],
+    "events": [
+     {
+      "date": "2020-06-06",
+      "id": "E1",
+      "recorded": "2020-11-11",
+      "type": "filed"
+     },
+     {
+      "date": "2020-08-06",
+      "id": "E2",
+      "recorded": "2020-08-12",
+      "type": "approved"
+     },
+     {
+      "date": null,
+      "id": "E3",
+      "recorded": "2020-09-02",
+      "type": "executed"
+     },
+     {
+      "date": "2020-10-11",
+      "id": "E4",
+      "recorded": "2020-10-11",
+      "type": "violation"
+     },
+     {
+      "date": "2020-06-04",
+      "id": "E5",
+      "recorded": "2020-06-07",
+      "type": "notified"
+     },
+     {
+      "date": "2020-06-15",
+      "id": "E6",
+      "recorded": "2020-06-26",
+      "type": "objected"
+     }
+    ],
+    "facts": {
+     "base": 2400,
+     "staff": 30
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": null,
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E1",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-28",
+        "id": "R1.v1",
+        "promulgated": "2019-10-03",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-05-09",
+        "id": "R1.v2",
+        "promulgated": "2020-03-03",
+        "value": 30
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R1.v3",
+        "promulgated": "2020-08-13",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R2",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-13",
+        "id": "R2.v1",
+        "promulgated": "2019-09-10",
+        "value": 2000
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-26",
+        "id": "R2.v2",
+        "promulgated": "2020-06-17",
+        "value": 700
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-10-11",
+        "id": "R2.v3",
+        "promulgated": "2020-08-10",
+        "value": 1400
+       }
+      ]
+     },
+     {
+      "anchor": "E2",
+      "fact": "staff",
+      "id": "R3",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-04-08",
+        "id": "R3.v1",
+        "promulgated": "2019-01-13",
+        "value": 35
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-06-11",
+        "id": "R3.v2",
+        "promulgated": "2020-03-17",
+        "value": 34
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R3.v3",
+        "promulgated": "2020-08-13",
+        "value": 22
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 30\nbase quantity = 2,400 units\n## Events\nE1: event Q on 2020-06-06; logged 2020-11-11\nE2: event K on 2020-08-06; logged 2020-08-12\nE3: event T on an unknown date; logged 2020-09-02\nE4: event A on 2020-10-11; logged 2020-10-11\nE5: event B on 2020-06-04; logged 2020-06-07\nE6: event P on 2020-06-15; logged 2020-06-26\n## Rules\nR1: multiplier; select the version in force at event Q (E1)\n  R1.v1: effective 2019-11-28, issued 2019-10-03, value 80%\n  R1.v2: effective 2020-05-09, issued 2020-03-03, value 30%\n  R1.v3: effective 2020-07-12, issued 2020-08-13, value 60%\nR2: upper bound; select the version in force at event T (E3)\n  R2.v1: effective 2019-11-13, issued 2019-09-10, value 2,000 units\n  R2.v2: effective 2020-07-26, issued 2020-06-17, value 700 units\n  R2.v3: effective 2020-10-11, issued 2020-08-10, value 1,400 units\nR3: condition on attribute Q; select the version in force at event K (E2)\n  R3.v1: effective 2019-04-08, issued 2019-01-13, value 35\n  R3.v2: effective 2020-06-11, issued 2020-03-17, value 34\n  R3.v3: effective 2020-07-12, issued 2020-08-13, value 22\n## Corrections\nC1 (logged 2020-10-14): date of E2 := 2020-06-17\n## Query\nUse all records.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 30\n기준량 = 2,400 단위\n## 사건\nE1: 사건 Q, 2020-06-06 발생, 2020-11-11 기록\nE2: 사건 K, 2020-08-06 발생, 2020-08-12 기록\nE3: 사건 T, 발생일 미상, 2020-09-02 기록\nE4: 사건 A, 2020-10-11 발생, 2020-10-11 기록\nE5: 사건 B, 2020-06-04 발생, 2020-06-07 기록\nE6: 사건 P, 2020-06-15 발생, 2020-06-26 기록\n## 규칙\nR1: 배율; 사건 Q(E1) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2019-11-28 시행, 2019-10-03 공포, 값 80%\n  R1.v2: 2020-05-09 시행, 2020-03-03 공포, 값 30%\n  R1.v3: 2020-07-12 시행, 2020-08-13 공포, 값 60%\nR2: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2019-11-13 시행, 2019-09-10 공포, 값 2,000 단위\n  R2.v2: 2020-07-26 시행, 2020-06-17 공포, 값 700 단위\n  R2.v3: 2020-10-11 시행, 2020-08-10 공포, 값 1,400 단위\nR3: 속성 Q 조건; 사건 K(E2) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-04-08 시행, 2019-01-13 공포, 값 35\n  R3.v2: 2020-06-11 시행, 2020-03-17 공포, 값 34\n  R3.v3: 2020-07-12 시행, 2020-08-13 공포, 값 22\n## 정정\nC1(2020-10-14 기록): E2의 일자 := 2020-06-17\n## 질의\n모든 기록을 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00246-C00",
+    "T": "jtdf-test-00246-C11"
+   },
+   "split": "test",
+   "variant": "C01"
+  },
+  "C10": {
+   "case_id": "jtdf-test-00246-C10",
+   "contrast": "jtdf-test-00246-C11",
+   "edit": null,
+   "factors": {
+    "as_known": true,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 0,
+     "T": 1,
+     "after_cutoff": false,
+     "correction_recorded": "2020-10-14",
+     "cutoff": "2020-10-18",
+     "event": "E2",
+     "from": "2020-08-06",
+     "late": "E1",
+     "revise_R": [
+      "D1",
+      "R3"
+     ],
+     "revise_T": [
+      "R1"
+     ],
+     "to": "2020-06-17"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 1,
+    "missing_rate": 0.15,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:filed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00246",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "insufficient",
+      "R2": "insufficient",
+      "R3": "R3.v3"
+     }
+    ],
+    "anchors": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": "2020-08-06"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R3.v3"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": null,
+      "label": "insufficient"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2019-11-28",
+      "2020-05-09"
+     ],
+     "R1.v2": [
+      "2020-05-09",
+      "2020-07-12"
+     ],
+     "R1.v3": [
+      "2020-07-12",
+      null
+     ],
+     "R2.v1": [
+      "2019-11-13",
+      "2020-07-26"
+     ],
+     "R2.v2": [
+      "2020-07-26",
+      "2020-10-11"
+     ],
+     "R2.v3": [
+      "2020-10-11",
+      null
+     ],
+     "R3.v1": [
+      "2019-04-08",
+      "2020-06-11"
+     ],
+     "R3.v2": [
+      "2020-06-11",
+      "2020-07-12"
+     ],
+     "R3.v3": [
+      "2020-07-12",
+      null
+     ]
+    },
+    "known_at": "2020-10-18",
+    "outcomes": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": true
+    },
+    "propagation": {
+     "C1": []
+    },
+    "versions": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": "R3.v3"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2020-10-14",
+      "target": "E2",
+      "value": "2020-08-06"
+     }
+    ],
+    "events": [
+     {
+      "date": "2020-06-06",
+      "id": "E1",
+      "recorded": "2020-11-11",
+      "type": "filed"
+     },
+     {
+      "date": "2020-08-06",
+      "id": "E2",
+      "recorded": "2020-08-12",
+      "type": "approved"
+     },
+     {
+      "date": null,
+      "id": "E3",
+      "recorded": "2020-09-02",
+      "type": "executed"
+     },
+     {
+      "date": "2020-10-11",
+      "id": "E4",
+      "recorded": "2020-10-11",
+      "type": "violation"
+     },
+     {
+      "date": "2020-06-04",
+      "id": "E5",
+      "recorded": "2020-06-07",
+      "type": "notified"
+     },
+     {
+      "date": "2020-06-15",
+      "id": "E6",
+      "recorded": "2020-06-26",
+      "type": "objected"
+     }
+    ],
+    "facts": {
+     "base": 2400,
+     "staff": 30
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": "2020-10-18",
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E1",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-28",
+        "id": "R1.v1",
+        "promulgated": "2019-10-03",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-05-09",
+        "id": "R1.v2",
+        "promulgated": "2020-03-03",
+        "value": 30
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R1.v3",
+        "promulgated": "2020-08-13",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R2",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-13",
+        "id": "R2.v1",
+        "promulgated": "2019-09-10",
+        "value": 2000
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-26",
+        "id": "R2.v2",
+        "promulgated": "2020-06-17",
+        "value": 700
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-10-11",
+        "id": "R2.v3",
+        "promulgated": "2020-08-10",
+        "value": 1400
+       }
+      ]
+     },
+     {
+      "anchor": "E2",
+      "fact": "staff",
+      "id": "R3",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-04-08",
+        "id": "R3.v1",
+        "promulgated": "2019-01-13",
+        "value": 35
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-06-11",
+        "id": "R3.v2",
+        "promulgated": "2020-03-17",
+        "value": 34
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R3.v3",
+        "promulgated": "2020-08-13",
+        "value": 22
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 30\nbase quantity = 2,400 units\n## Events\nE1: event Q on 2020-06-06; logged 2020-11-11\nE2: event K on 2020-08-06; logged 2020-08-12\nE3: event T on an unknown date; logged 2020-09-02\nE4: event A on 2020-10-11; logged 2020-10-11\nE5: event B on 2020-06-04; logged 2020-06-07\nE6: event P on 2020-06-15; logged 2020-06-26\n## Rules\nR1: multiplier; select the version in force at event Q (E1)\n  R1.v1: effective 2019-11-28, issued 2019-10-03, value 80%\n  R1.v2: effective 2020-05-09, issued 2020-03-03, value 30%\n  R1.v3: effective 2020-07-12, issued 2020-08-13, value 60%\nR2: upper bound; select the version in force at event T (E3)\n  R2.v1: effective 2019-11-13, issued 2019-09-10, value 2,000 units\n  R2.v2: effective 2020-07-26, issued 2020-06-17, value 700 units\n  R2.v3: effective 2020-10-11, issued 2020-08-10, value 1,400 units\nR3: condition on attribute Q; select the version in force at event K (E2)\n  R3.v1: effective 2019-04-08, issued 2019-01-13, value 35\n  R3.v2: effective 2020-06-11, issued 2020-03-17, value 34\n  R3.v3: effective 2020-07-12, issued 2020-08-13, value 22\n## Corrections\nC1 (logged 2020-10-14): date of E2 := 2020-08-06\n## Query\nUse only records logged on or before 2020-10-18.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 30\n기준량 = 2,400 단위\n## 사건\nE1: 사건 Q, 2020-06-06 발생, 2020-11-11 기록\nE2: 사건 K, 2020-08-06 발생, 2020-08-12 기록\nE3: 사건 T, 발생일 미상, 2020-09-02 기록\nE4: 사건 A, 2020-10-11 발생, 2020-10-11 기록\nE5: 사건 B, 2020-06-04 발생, 2020-06-07 기록\nE6: 사건 P, 2020-06-15 발생, 2020-06-26 기록\n## 규칙\nR1: 배율; 사건 Q(E1) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2019-11-28 시행, 2019-10-03 공포, 값 80%\n  R1.v2: 2020-05-09 시행, 2020-03-03 공포, 값 30%\n  R1.v3: 2020-07-12 시행, 2020-08-13 공포, 값 60%\nR2: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2019-11-13 시행, 2019-09-10 공포, 값 2,000 단위\n  R2.v2: 2020-07-26 시행, 2020-06-17 공포, 값 700 단위\n  R2.v3: 2020-10-11 시행, 2020-08-10 공포, 값 1,400 단위\nR3: 속성 Q 조건; 사건 K(E2) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-04-08 시행, 2019-01-13 공포, 값 35\n  R3.v2: 2020-06-11 시행, 2020-03-17 공포, 값 34\n  R3.v3: 2020-07-12 시행, 2020-08-13 공포, 값 22\n## 정정\nC1(2020-10-14 기록): E2의 일자 := 2020-08-06\n## 질의\n2020-10-18까지 기록된 것만 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00246-C11",
+    "T": "jtdf-test-00246-C00"
+   },
+   "split": "test",
+   "variant": "C10"
+  },
+  "C11": {
+   "case_id": "jtdf-test-00246-C11",
+   "contrast": "jtdf-test-00246-C10",
+   "edit": null,
+   "factors": {
+    "as_known": true,
+    "compound": null,
+    "compound_min": null,
+    "compound_op": null,
+    "corrections": 1,
+    "depth": 0,
+    "distractors": 3,
+    "epoch": 2019,
+    "events": 6,
+    "exceptions": 0,
+    "factorial": {
+     "R": 1,
+     "T": 1,
+     "after_cutoff": false,
+     "correction_recorded": "2020-10-14",
+     "cutoff": "2020-10-18",
+     "event": "E2",
+     "from": "2020-08-06",
+     "late": "E1",
+     "revise_R": [
+      "D1",
+      "R3"
+     ],
+     "revise_T": [
+      "R1"
+     ],
+     "to": "2020-06-17"
+    },
+    "kinds": "cap+gate+rate",
+    "lenity": false,
+    "missing": 1,
+    "missing_rate": 0.15,
+    "ops": [],
+    "order": 1,
+    "pairings": [
+     "cap:executed",
+     "gate:approved",
+     "rate:filed"
+    ],
+    "penalty": false,
+    "predicates": null,
+    "rules": 3,
+    "versions": 3
+   },
+   "family_id": "jtdf-test-00246",
+   "gold": {
+    "acceptable_versions": [
+     {
+      "R1": "insufficient",
+      "R2": "insufficient",
+      "R3": "R3.v2"
+     }
+    ],
+    "anchors": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": "2020-06-17"
+    },
+    "constraints": [
+     {
+      "allowed": [
+       "R3.v1",
+       "R3.v2"
+      ],
+      "rule": "R3",
+      "type": "order"
+     },
+     {
+      "allowed": [
+       "R3.v2"
+      ],
+      "rule": "R3",
+      "type": "interval"
+     },
+     {
+      "decision": "D1",
+      "type": "decision"
+     }
+    ],
+    "decisions": {
+     "D1": {
+      "amount": 0,
+      "label": "reject"
+     }
+    },
+    "evidence": [
+     "C1",
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "fired": [],
+    "intervals": {
+     "R1.v1": [
+      "2019-11-28",
+      "2020-05-09"
+     ],
+     "R1.v2": [
+      "2020-05-09",
+      "2020-07-12"
+     ],
+     "R1.v3": [
+      "2020-07-12",
+      null
+     ],
+     "R2.v1": [
+      "2019-11-13",
+      "2020-07-26"
+     ],
+     "R2.v2": [
+      "2020-07-26",
+      "2020-10-11"
+     ],
+     "R2.v3": [
+      "2020-10-11",
+      null
+     ],
+     "R3.v1": [
+      "2019-04-08",
+      "2020-06-11"
+     ],
+     "R3.v2": [
+      "2020-06-11",
+      "2020-07-12"
+     ],
+     "R3.v3": [
+      "2020-07-12",
+      null
+     ]
+    },
+    "known_at": "2020-10-18",
+    "outcomes": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": false
+    },
+    "propagation": {
+     "C1": [
+      "D1",
+      "R3"
+     ]
+    },
+    "versions": {
+     "R1": "insufficient",
+     "R2": "insufficient",
+     "R3": "R3.v2"
+    }
+   },
+   "heldout": [],
+   "input": {
+    "corrections": [
+     {
+      "field": "date",
+      "id": "C1",
+      "recorded": "2020-10-14",
+      "target": "E2",
+      "value": "2020-06-17"
+     }
+    ],
+    "events": [
+     {
+      "date": "2020-06-06",
+      "id": "E1",
+      "recorded": "2020-11-11",
+      "type": "filed"
+     },
+     {
+      "date": "2020-08-06",
+      "id": "E2",
+      "recorded": "2020-08-12",
+      "type": "approved"
+     },
+     {
+      "date": null,
+      "id": "E3",
+      "recorded": "2020-09-02",
+      "type": "executed"
+     },
+     {
+      "date": "2020-10-11",
+      "id": "E4",
+      "recorded": "2020-10-11",
+      "type": "violation"
+     },
+     {
+      "date": "2020-06-04",
+      "id": "E5",
+      "recorded": "2020-06-07",
+      "type": "notified"
+     },
+     {
+      "date": "2020-06-15",
+      "id": "E6",
+      "recorded": "2020-06-26",
+      "type": "objected"
+     }
+    ],
+    "facts": {
+     "base": 2400,
+     "staff": 30
+    },
+    "question": {
+     "corrections": [
+      "C1"
+     ],
+     "decisions": [
+      "D1"
+     ],
+     "known_at": "2020-10-18",
+     "rules": [
+      "R1",
+      "R2",
+      "R3"
+     ]
+    },
+    "rules": [
+     {
+      "anchor": "E1",
+      "fact": null,
+      "id": "R1",
+      "kind": "rate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-28",
+        "id": "R1.v1",
+        "promulgated": "2019-10-03",
+        "value": 80
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-05-09",
+        "id": "R1.v2",
+        "promulgated": "2020-03-03",
+        "value": 30
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R1.v3",
+        "promulgated": "2020-08-13",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "anchor": "E3",
+      "fact": null,
+      "id": "R2",
+      "kind": "cap",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-11-13",
+        "id": "R2.v1",
+        "promulgated": "2019-09-10",
+        "value": 2000
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-26",
+        "id": "R2.v2",
+        "promulgated": "2020-06-17",
+        "value": 700
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-10-11",
+        "id": "R2.v3",
+        "promulgated": "2020-08-10",
+        "value": 1400
+       }
+      ]
+     },
+     {
+      "anchor": "E2",
+      "fact": "staff",
+      "id": "R3",
+      "kind": "gate",
+      "lenity": null,
+      "versions": [
+       {
+        "clause": null,
+        "effective_from": "2019-04-08",
+        "id": "R3.v1",
+        "promulgated": "2019-01-13",
+        "value": 35
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-06-11",
+        "id": "R3.v2",
+        "promulgated": "2020-03-17",
+        "value": 34
+       },
+       {
+        "clause": null,
+        "effective_from": "2020-07-12",
+        "id": "R3.v3",
+        "promulgated": "2020-08-13",
+        "value": 22
+       }
+      ]
+     }
+    ]
+   },
+   "level": "L3",
+   "nl": {
+    "book": "neutral",
+    "en": "## Attributes\nattribute Q = 30\nbase quantity = 2,400 units\n## Events\nE1: event Q on 2020-06-06; logged 2020-11-11\nE2: event K on 2020-08-06; logged 2020-08-12\nE3: event T on an unknown date; logged 2020-09-02\nE4: event A on 2020-10-11; logged 2020-10-11\nE5: event B on 2020-06-04; logged 2020-06-07\nE6: event P on 2020-06-15; logged 2020-06-26\n## Rules\nR1: multiplier; select the version in force at event Q (E1)\n  R1.v1: effective 2019-11-28, issued 2019-10-03, value 80%\n  R1.v2: effective 2020-05-09, issued 2020-03-03, value 30%\n  R1.v3: effective 2020-07-12, issued 2020-08-13, value 60%\nR2: upper bound; select the version in force at event T (E3)\n  R2.v1: effective 2019-11-13, issued 2019-09-10, value 2,000 units\n  R2.v2: effective 2020-07-26, issued 2020-06-17, value 700 units\n  R2.v3: effective 2020-10-11, issued 2020-08-10, value 1,400 units\nR3: condition on attribute Q; select the version in force at event K (E2)\n  R3.v1: effective 2019-04-08, issued 2019-01-13, value 35\n  R3.v2: effective 2020-06-11, issued 2020-03-17, value 34\n  R3.v3: effective 2020-07-12, issued 2020-08-13, value 22\n## Corrections\nC1 (logged 2020-10-14): date of E2 := 2020-06-17\n## Query\nUse only records logged on or before 2020-10-18.\nReport — rules: R1, R2, R3; outcomes: D1; corrections: C1",
+    "ko": "## 속성\n속성 Q = 30\n기준량 = 2,400 단위\n## 사건\nE1: 사건 Q, 2020-06-06 발생, 2020-11-11 기록\nE2: 사건 K, 2020-08-06 발생, 2020-08-12 기록\nE3: 사건 T, 발생일 미상, 2020-09-02 기록\nE4: 사건 A, 2020-10-11 발생, 2020-10-11 기록\nE5: 사건 B, 2020-06-04 발생, 2020-06-07 기록\nE6: 사건 P, 2020-06-15 발생, 2020-06-26 기록\n## 규칙\nR1: 배율; 사건 Q(E1) 시점에 시행 중인 버전을 선택한다\n  R1.v1: 2019-11-28 시행, 2019-10-03 공포, 값 80%\n  R1.v2: 2020-05-09 시행, 2020-03-03 공포, 값 30%\n  R1.v3: 2020-07-12 시행, 2020-08-13 공포, 값 60%\nR2: 상한; 사건 T(E3) 시점에 시행 중인 버전을 선택한다\n  R2.v1: 2019-11-13 시행, 2019-09-10 공포, 값 2,000 단위\n  R2.v2: 2020-07-26 시행, 2020-06-17 공포, 값 700 단위\n  R2.v3: 2020-10-11 시행, 2020-08-10 공포, 값 1,400 단위\nR3: 속성 Q 조건; 사건 K(E2) 시점에 시행 중인 버전을 선택한다\n  R3.v1: 2019-04-08 시행, 2019-01-13 공포, 값 35\n  R3.v2: 2020-06-11 시행, 2020-03-17 공포, 값 34\n  R3.v3: 2020-07-12 시행, 2020-08-13 공포, 값 22\n## 정정\nC1(2020-10-14 기록): E2의 일자 := 2020-06-17\n## 질의\n2020-10-18까지 기록된 것만 사용한다.\n보고 — 규칙: R1, R2, R3; 결과: D1; 정정: C1"
+   },
+   "siblings": {
+    "R": "jtdf-test-00246-C10",
+    "T": "jtdf-test-00246-C01"
+   },
+   "split": "test",
+   "variant": "C11"
+  }
+ }
+}
