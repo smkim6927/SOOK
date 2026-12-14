@@ -2,8 +2,8 @@
 
   python scripts/sook_case.py sample  [--n 400]                       # CPU, any machine
   python scripts/sook_case.py extract --model <OpenRouter id>         # lab server (OPENROUTER_API_KEY)
-  python scripts/sook_case.py check                                    # CPU: automatic checks + review.csv
-  python scripts/sook_case.py items   --review review.csv              # after the human review
+  python scripts/sook_case.py check   --model <the same id>           # CPU: automatic checks + review.csv
+  python scripts/sook_case.py items   --model <the same id>           # after the human review (review.csv)
 
 The court's own citation fixes the applied version (step 1, scripts/build_sook_case.py). What it does
 not give is the dated facts. An API model lists the events of the case with dates and verbatim quotes,
@@ -132,9 +132,14 @@ def extract(args):
     def get_generate():
         state["g"] = state.get("g") or Generator(args.model, backend="openrouter", api_extra=extra)
         return state["g"]
-    replies = cached(DATA / f"extract-{args.model.replace('/', '_')}.jsonl", items, f"sook-case|{args.model}|{extra}",
-                     get_generate, args.max_tokens, "extract")
-    print(f"{len(replies)} replies; usage {state['g'].usage if 'g' in state else 'all cached'}")
+    store = extraction_file(args.model)
+    replies = cached(store, items, f"sook-case|{args.model}|{extra}", get_generate, args.max_tokens, "extract")
+    print(f"{len(replies)} replies in {store}; usage {state['g'].usage if 'g' in state else 'all cached'}")
+    print(f"next: python3 scripts/sook_case.py check --model {args.model}")
+
+
+def extraction_file(model):
+    return DATA / f"extract-{model.replace('/', '_')}.jsonl"
 
 
 # --------------------------------------------------------------------------- check
@@ -167,7 +172,7 @@ def check_row(row, obj, text):
 
 def check(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
-    replies = {r["id"]: r["reply"] for r in read(args.extractions)}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
     results, sheet = Counter(), []
     for i, row in rows.items():
         if i not in replies:
@@ -211,7 +216,7 @@ def history(versions, until):
 
 def items(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
-    replies = {r["id"]: r["reply"] for r in read(args.extractions)}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
     timelines = {t["article_key"]: t["versions"] for t in read(DATA / "timelines.jsonl")}
     with Path(args.review).open(encoding="utf-8-sig") as f:
         verdicts = {r["id"]: r for r in csv.DictReader(f)}
@@ -247,7 +252,9 @@ def main(argv=None):
     e.add_argument("--max-tokens", type=int, default=2048)
     for name in ("check", "items"):
         c = sub.add_parser(name)
-        c.add_argument("--extractions", type=Path, required=True)
+        g = c.add_mutually_exclusive_group(required=True)
+        g.add_argument("--model", help="the OpenRouter id given to extract")
+        g.add_argument("--extractions", type=Path, help="an extraction file")
         if name == "items":
             c.add_argument("--review", type=Path, default=DATA / "review.csv")
     args = ap.parse_args(argv)
