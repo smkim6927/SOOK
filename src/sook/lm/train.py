@@ -81,6 +81,11 @@ CONDITIONS = {
     # scope, then answer (docs/44): list the records the cutoff excludes, answer the case rewritten without them
     "view": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=False),
     "view-cut": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=True),  # cutoff line kept
+    # view-cut plus scope-only rows over every v2 training world with a cutoff (two passes): in the sampled pairs
+    # v2 gives 13% of the scope rows, and its scope (0-8 records, rule versions) is the part view-cut-s777
+    # missed (docs/44 3.4). Same pair order as view-cut (its stream), so the extra rows are the only change.
+    "view-cut-bal": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=True,
+                         scope_extra=("v2", 2), stream="view-cut"),
     "rlcr-only": dict(stage=3, objective="rlcr", target="answer", infer="confidence"),
 }
 SAMPLED = ("grpo", "rlcr")  # objectives trained on sampled answers, one example per unit
@@ -345,6 +350,18 @@ def stage2_units(cfg, pairs, examples, rng, epochs):
     return units
 
 
+def with_scope_rows(units, inputs, source, passes, rng):
+    """`units` with scope-only units for every `source` world with a cutoff (`passes` times each), put at random
+    positions; the given units keep their order."""
+    from sook.lm import view as V
+    ids = sorted(i for i, d in inputs.items() if i.startswith(source + ":") and V.cutoff(d) is not None)
+    extra = [("scope", i) for _ in range(passes) for i in ids]
+    rng.shuffle(extra)
+    at = set(rng.sample(range(len(units) + len(extra)), len(extra)))
+    given, added = iter(units), iter(extra)
+    return [next(added) if k in at else next(given) for k in range(len(units) + len(extra))]
+
+
 def reward(ex, text):
     """Output accuracy of a sampled answer: fraction of outputs right + 1 if all are, -1 if unparsed."""
     from evaluation.jtd_llm import answer, last_json
@@ -435,6 +452,13 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
     import torch
     from sook.lm import objectives as O
     kind, ref_id = unit
+    if cfg.get("objective") == "view" and kind == "scope":
+        from sook.lm import view as V
+        data = inputs[ref_id]
+        _, logits, batch, _ = logps(model, enc, [(V.scope_prompt(data), V.scope_target(data))], device)
+        loss = O.nll(logits, batch.labels[:, -batch.keep:])
+        log["scope"].append(loss.item())
+        return loss / 2  # the weight of a scope row in view_loss
     if cfg.get("objective") == "view":
         p = pairs[ref_id]
         return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, cfg.get("keep_cutoff", False))
@@ -543,7 +567,7 @@ def train(args):
     torch.manual_seed(args.seed)
     # CFR stage-2 conditions share one stream, so they see the same pair order and, as far as their
     # settings agree, the same corrupted drafts and flags (paired ablations)
-    rng = Random(f"lm/{args.seed}/" + ("cfr" if cfg.get("objective") == "cfr" else args.condition))
+    rng = Random(f"lm/{args.seed}/" + ("cfr" if cfg.get("objective") == "cfr" else cfg.get("stream", args.condition)))
     args.output.mkdir(parents=True, exist_ok=True)
     tok, model, head = load(args, cfg, device)
     enc = Encoder(tok, args.max_prompt)
@@ -573,6 +597,8 @@ def train(args):
         refs = reference(model, enc, items, ex, args.init / f"ref-{cfg['target']}.pt", device)
     units = (stage1_units(cfg, examples, rng, args.epochs) if cfg["stage"] == 1
              else stage2_units(cfg, pairs, ex, rng, args.epochs))
+    if cfg.get("scope_extra"):
+        units = with_scope_rows(units, inputs, *cfg["scope_extra"], Random(f"lm/{args.seed}/scope-extra"))
     if args.max_steps:
         units = units[:args.max_steps * args.accumulate]
     total = math.ceil(len(units) / args.accumulate)

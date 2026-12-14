@@ -1,7 +1,10 @@
 """Scope step of scope-then-answer runs (docs/44) per split, pooled IID/OOD (H15), and per factorial cell
 (CPU; reads summary.json, scopes.jsonl and the data only).
 
-  python scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-s777
+  python scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-s777 [more eval folders]
+
+The pooled rows use the test splits only. A dev eval folder (sook.lm.evaluate --splits dev) gets one row
+per source as well.
 
 On f-* splits the cases with a cutoff (C10, C11) are also split by whether the correction is logged after the
 cutoff. over-cut: the model listed a record that is not late, so the rewrite removes evidence the answer may
@@ -75,11 +78,17 @@ def main(argv=None):
             if not (folder / split / "scopes.jsonl").exists():
                 continue
             pairs = scopes(folder / split, V.load_inputs(split), summary.get("tag"))
-            s, e = V.scope_score(list(pairs.values())), cut_errors(list(pairs.values()))
-            pooled["OOD" if "_ood_" in split else "IID"] += pairs.values()
-            head.append(f"| {folder.name} | {split} | {s['cases']} | {pct(s['exact'])} | {pct(s['precision'])} | "
-                        f"{pct(s['recall'])} | {pct(s['unparsed'])} | {pct(e['over'])} | {pct(e['under'])} | "
-                        f"{pct(res['joint'])} |")
+            if split.startswith(("v2-test", "f-test")):  # H15 is judged on the test splits only
+                pooled["OOD" if "_ood_" in split else "IID"] += pairs.values()
+            parts = {split: pairs}
+            if not split.startswith(("v2-", "f-")):  # train/dev mix both sources: one row each as well
+                parts.update({f"{split} ({src})": {i: v for i, v in pairs.items() if i.startswith(src + ":")}
+                              for src in ("v2", "f")})
+            for name, pp in parts.items():
+                s, e = V.scope_score(list(pp.values())), cut_errors(list(pp.values()))
+                joint = pct(res["joint"]) if name == split else ""
+                head.append(f"| {folder.name} | {name} | {s['cases']} | {pct(s['exact'])} | {pct(s['precision'])} | "
+                            f"{pct(s['recall'])} | {pct(s['unparsed'])} | {pct(e['over'])} | {pct(e['under'])} | {joint} |")
             if split.startswith("f-"):
                 for (variant, when), cp in cells(pairs, factorial_meta(split)).items():
                     cs, ce = V.scope_score(cp), cut_errors(cp)

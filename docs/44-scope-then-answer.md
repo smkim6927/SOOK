@@ -105,6 +105,24 @@ f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균
 - **판정 상태:** H16은 seed 하나만 통과(joint +3.1, 누출 −28.0). H15(범위 정확 일치 IID ≥95%, OOD ≥90%)와 H17(v2 IID ≥ 54.0)은 `scope_cells.py` 출력으로 판정한다.
 - **공정성:** view-cut은 기존 f-test 결과를 보고 골랐다. 최종 숫자는 docs/40 1.3의 새 f-test에서 한 번만 낸다. 학습은 이와 무관하므로 seed 911과 Llama 학습을 먼저 진행한다.
 
+## 3.4 H15·H17 판정 (12/15, view-cut-s777, `scripts/scope_cells.py`)
+
+| | 범위 정확 일치 | over-cut | under-cut | joint |
+|---|---:|---:|---:|---:|
+| f-test (600) | 98.8 | 0.7 | 0.8 | 47.7 |
+| f OOD 5개 (각 300) | 94.0–99.0 | 1.0–6.0 | 0.7–3.7 | |
+| v2-test_iid (100) | **63.0** | 16.0 | 27.0 | 54.7 |
+| v2 OOD roles·time (각 50) | **52.0, 62.0** | 24.0, 18.0 | 30.0, 34.0 | |
+| IID pooled (700) | **93.7** | 2.9 | 4.6 | |
+| OOD pooled (1,600) | 94.3 | 4.2 | 3.6 | |
+
+- **H15 기각(사전 기준 그대로):** IID pooled 93.7 < 95. OOD pooled는 94.3으로 넘지만, 1,600건 중 1,500건이 f라 v2의 52–62%가 가려진다. f에서는 범위를 배웠고(94–99%) v2에서는 못 배웠다.
+- **H17 통과:** v2-test_iid joint 54.7(cad+ 55.0, −0.3). v2는 컷오프가 있는 사례가 600건 중 100건이고, 정확한 범위를 줘도 +1.2라 범위 오류가 joint에 크게 드러나지 않는다.
+- **C10 진단:** f-test의 C10 이후 칸 범위 정확 일치는 98.7, over-cut 0.7이다. 그래서 3.3의 C10 이후 비용(+7.3)은 범위를 잘못 자른 탓이 아니다. 다시 쓴 형식과 답 단계 학습 쪽이다.
+- **원인 [측정, 데이터]:** 학습 쌍 1,600개 중 범위 행은 f 1,089개, v2 166개(13%)다. v2의 범위는 더 어렵다. 늦은 기록이 0–8개이고(f는 1–2개), 규칙 판본(issued 날짜)이 들어가고, 빈 목록이 9%다. 학습 데이터에는 컷오프가 있는 v2 세계가 400개 있는데 그중 166개만 봤다.
+- **수정 `view-cut-bal`:** view-cut과 같은 쌍과 같은 순서에(같은 난수 흐름), 컷오프가 있는 v2 학습 세계 400개마다 범위만 묻는 행을 두 번 더한다(800행, 무게는 view_loss의 범위 행과 같은 1/2). 바뀌는 것은 이 행뿐이다. 학습 단위가 1,600에서 2,400으로 는다.
+- **공정성:** 이 수정은 v2 test의 범위 정확도를 보고 정했다. 그래서 채택 여부는 dev로 먼저 판단한다. 채택 기준(사전에 적음): dev v2 범위 정확 일치가 view-cut보다 10점 넘게 오르고, f-test joint가 view-cut(47.7)보다 1점 넘게 떨어지지 않는다. 그러면 view-cut-bal을 최종 방법으로 하고 seed 911·Llama에 쓴다. 아니면 view-cut을 유지하고 H15 기각을 v2 범위의 한계로 적는다.
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -118,7 +136,7 @@ STAGES="train eval report" CONDS="view-cut" SFT0=no sh experiments/lm/run.sh   #
 - view의 평가 폴더에는 범위 답(`scopes.jsonl`)과 다시 쓴 사례에 대한 답(`replies.jsonl`)이 따로 저장된다. 결과표에 "Scope, then answer" 절이 붙는다.
 - seed 911과 view-oracle 대조(같은 adapter의 view 대 view-oracle)는 seed 777 결과를 본 뒤 정한다.
 
-### 4.1 seed 777 다음 (12/15)
+### 4.1 seed 777 다음 (12/15, H15 기각으로 4.2로 대체)
 ```sh
 git pull
 # H15·H17 판정과 C10 진단 (CPU, 1분)
@@ -134,3 +152,21 @@ PYTHONPATH=$PWD/src:$PWD ./.venv-bench/bin/python -m sook.lm.evaluate --model me
 - Qwen seed 911은 기존 `cad-r*-s911`에서 시작하고, 비교 대상 cad+-s911(44.4 / 30.6)은 이미 있다.
 - Llama는 seed 777만 먼저 돌린다. 범위 단계가 Llama에서도 학습되는지 본 뒤 seed 911(cad+, view-cut)을 붙인다(docs/40 1.2: cad+·최종 방법 2 seed, 나머지 1).
 - Llama는 gated 모델이라 HPC에 Hugging Face 토큰과 접근 승인이 있어야 한다.
+
+### 4.2 view-cut-bal과 recipe와 무관한 Llama 기준선 (12/15 밤)
+```sh
+git pull
+STAGES="train eval report" CONDS="view-cut-bal" SFT0=no sh experiments/lm/run.sh && \
+for r in view-cut-s777 view-cut-bal-s777; do \
+    PYTHONPATH=$PWD/src:$PWD ./.venv-bench/bin/python -m sook.lm.evaluate --adapter experiments/runs/lm-Qwen3-8B/$r/adapter \
+        --splits dev --output experiments/runs/lm-Qwen3-8B/eval-dev/$r; done && \
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="diag factorial train eval report" CONDS="cad+ dpo" SFT0=no \
+    sh experiments/lm/run.sh
+# 아침에 (CPU)
+python3 scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval-dev/view-cut-s777 \
+    experiments/runs/lm-Qwen3-8B/eval-dev/view-cut-bal-s777 experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s777
+python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval/cad+-s777 \
+    experiments/runs/lm-Qwen3-8B/eval/view-cut-s777 experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s777
+```
+- dev 평가는 `eval-dev/`에 둔다. 결과표(`eval/*`)에 섞이지 않는다.
+- Llama의 cad, cad+, dpo는 범위 학습 방식과 무관하므로 먼저 돌린다. seed 911과 Llama의 view 조건은 3.4의 채택 판정 뒤에 돌린다.

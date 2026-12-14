@@ -327,6 +327,12 @@ class TrainingTests(unittest.TestCase):
         self.assertTrue({"nll", "scope"} <= seen)
         self.assertTrue(all(math.isfinite(r["scope"]) for r in hist if "scope" in r))
         self.assertEqual(json.loads((self.root / "view" / "config.json").read_text())["objective"]["infer"], "view")
+        hist = self.run_condition("view-cut-bal", self.root / "view-bal", init=stage1, steps=3,
+                                  extra=("--v2", str(self.root / "v2"), "--factorial", str(self.root / "f")))
+        self.assertIn("scope", set().union(*hist))
+        config = json.loads((self.root / "view-bal" / "config.json").read_text())
+        self.assertEqual(config["objective"]["scope_extra"], ["v2", 2])
+        self.assertTrue(config["objective"]["keep_cutoff"])
 
     def test_repair_weights_align(self):
         from transformers import AutoTokenizer

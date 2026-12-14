@@ -91,6 +91,23 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(sum(len(v) for v in S.cells(pairs, meta).values()), 6)
         self.assertTrue(all(k[0] in ("C10", "C11") for k in S.cells(pairs, meta)))
 
+    def test_scope_rows_keep_pair_order(self):
+        """view-cut-bal: two scope-only units per v2 training world with a cutoff, the pair units in their order."""
+        from collections import Counter
+        from random import Random
+        from sook.lm import train as T
+        inputs = V.load_inputs("train")
+        units = [("pair", i) for i in range(300)]
+        out = T.with_scope_rows(units, inputs, "v2", 2, Random(0))
+        self.assertEqual([u for u in out if u[0] == "pair"], units)
+        extra = Counter(i for k, i in out if k == "scope")
+        want = {i for i, d in inputs.items() if i.startswith("v2:") and V.cutoff(d) is not None}
+        self.assertEqual(set(extra), want)
+        self.assertEqual(set(extra.values()), {2})
+        self.assertEqual(len(out), 300 + 2 * len(want))
+        self.assertIn("scope", {k for k, _ in out[:50]})  # spread through the run, not appended
+        self.assertEqual(T.CONDITIONS["view-cut-bal"]["stream"], "view-cut")
+
 
 if __name__ == "__main__":
     unittest.main()
