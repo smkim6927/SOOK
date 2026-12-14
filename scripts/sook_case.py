@@ -272,13 +272,36 @@ def check(args):
             "events_ok": "", "anchor_ok": "", "why_differs": "", "note": ""})
     order = {"inconsistent": 0, "equivalent": 1, "consistent_uncertain": 2, "consistent": 3}
     sheet.sort(key=lambda s: (order.get(s["status"], 2), s["id"]))
+    carried = carry_review(sheet)
     with (DATA / "review.csv").open("w", encoding="utf-8-sig", newline="") as out:
         w = csv.DictWriter(out, fieldnames=list(sheet[0]))
         w.writeheader()
         w.writerows(sheet)
-    print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}")
+    print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}"
+          + (f" ({carried} rows keep their earlier review)" if carried else ""))
     print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
           "(transitional, retroactive, lenity, extraction, other); equivalent rows: confirm the cited paragraph")
+
+
+REVIEW = ("events_ok", "anchor_ok", "why_differs", "note")
+
+
+def carry_review(sheet):
+    """Copy the person's columns from an existing review.csv into the new sheet (same id and anchor date), so
+    re-running check never erases a review; an earlier review.csv is kept as review.prev.csv."""
+    path = DATA / "review.csv"
+    if not path.exists():
+        return 0
+    with path.open(encoding="utf-8-sig") as f:
+        old = {r["id"]: r for r in csv.DictReader(f)}
+    path.replace(DATA / "review.prev.csv")
+    n = 0
+    for row in sheet:
+        prev = old.get(row["id"])
+        if prev and prev.get("anchor_date", "") == row["anchor_date"] and any(prev.get(k) for k in REVIEW):
+            row.update({k: prev.get(k, "") for k in REVIEW})
+            n += 1
+    return n
 
 
 def load_timelines(keys):
@@ -341,7 +364,8 @@ def main(argv=None):
     e = sub.add_parser("extract")
     e.add_argument("--model", required=True)
     e.add_argument("--api-extra", default='{"temperature": 0}')
-    e.add_argument("--max-tokens", type=int, default=2048)
+    e.add_argument("--max-tokens", type=int, default=8192,
+                   help="reasoning models spend part of this before the JSON; 2048 cut half the replies off (12/14)")
     for name in ("check", "items"):
         c = sub.add_parser(name)
         g = c.add_mutually_exclusive_group(required=True)
