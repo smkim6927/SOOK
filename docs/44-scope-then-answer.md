@@ -90,6 +90,21 @@
 - **남은 오류:** 정정이 컷오프 앞에 기록된 family의 적용 비용(30.0)이다. C11 이전 칸은 66.7로 그대로다. 컷오프 줄을 지운 다시 쓰기에서는 이 칸이 54.0으로 내려갔다. 그래서 답 단계를 다시 쓴 사례로 학습하면(view-cut) 이 칸도 줄 수 있다. 줄지 않으면 이 칸은 다음 개선 대상이고, 논문 한계로 적는다.
 - **상한의 뜻:** view-oracle은 범위를 정확히 아는 경우다. 학습한 범위 단계의 정확도가 이 상한에 얼마나 다가가는지가 H15다.
 
+## 3.3 view-cut 학습 1차 결과 (12/14, seed 777)
+
+| | f-test joint | f OOD 평균 | E_C00 | E_C01 | E_C10 이전 | E_C11 이전 | E_C10 이후 | E_C11 이후 | 누출 효과 | 적용 비용 | 수정 비용 | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| cad+-s777 | 44.6 | 31.7 | 61.3 | 64.0 | 36.0 | 66.7 | 30.7 | 59.3 | 28.7 | 30.7 | 2.7 | 27.0 |
+| cad+ + view-oracle (줄 유지) | 46.9 | 34.4 | 60.3 | 65.0 | 36.7 | 66.7 | 35.3 | 35.3 | 0.0 | 30.0 | 4.7 | 10.3 |
+| **view-cut-s777** | **47.7** | **33.3** | 63.3 | 63.3 | 38.0 | 50.7 | 38.0 | 38.7 | **0.7** | **12.7** | 0.0 | 6.7 |
+
+f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균이다. v2 OOD는 roles 57.3, time 55.3, arity 19.7이 보였다(IID·ops·depth는 화면 밖).
+
+- **좋아진 점:** 학습한 범위 단계로도 누출 효과가 0.7로 남았다(cad+ 28.7). 답 단계를 다시 쓴 사례로 학습하자 적용 비용이 30.7에서 12.7로 줄었다(C11 이전 66.7 → 50.7). 정확한 범위를 준 상한(46.9)보다 joint가 높다.
+- **비용:** C10 이후 오류가 30.7 → 38.0이다. 정확한 범위로도 35.3이었으니 일부는 다시 쓴 형식 탓이다. 나머지가 범위를 잘못 잘라서(over-cut)인지는 `scripts/scope_cells.py`로 본다. 한 칸이 150건이라 짝짓지 않은 차이의 표준오차가 약 5.5점이다. seed 911에서 같은 방향이면 한계로 적는다.
+- **판정 상태:** H16은 seed 하나만 통과(joint +3.1, 누출 −28.0). H15(범위 정확 일치 IID ≥95%, OOD ≥90%)와 H17(v2 IID ≥ 54.0)은 `scope_cells.py` 출력으로 판정한다.
+- **공정성:** view-cut은 기존 f-test 결과를 보고 골랐다. 최종 숫자는 docs/40 1.3의 새 f-test에서 한 번만 낸다. 학습은 이와 무관하므로 seed 911과 Llama 학습을 먼저 진행한다.
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -102,3 +117,20 @@ STAGES="train eval report" CONDS="view-cut" SFT0=no sh experiments/lm/run.sh   #
 ```
 - view의 평가 폴더에는 범위 답(`scopes.jsonl`)과 다시 쓴 사례에 대한 답(`replies.jsonl`)이 따로 저장된다. 결과표에 "Scope, then answer" 절이 붙는다.
 - seed 911과 view-oracle 대조(같은 adapter의 view 대 view-oracle)는 seed 777 결과를 본 뒤 정한다.
+
+### 4.1 seed 777 다음 (12/15)
+```sh
+git pull
+# H15·H17 판정과 C10 진단 (CPU, 1분)
+python3 scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-s777
+# 통과하면 (IID pooled 정확 일치 ≥95%, OOD pooled ≥90%, v2-test_iid joint ≥54.0): GPU 하나로 차례로
+STAGES="train eval report" SEEDS=911 CONDS="view-cut" SFT0=no sh experiments/lm/run.sh && \
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="diag factorial train eval report" CONDS="cad+ dpo view-cut" SFT0=no \
+    sh experiments/lm/run.sh && \
+PYTHONPATH=$PWD/src:$PWD ./.venv-bench/bin/python -m sook.lm.evaluate --model meta-llama/Llama-3.1-8B-Instruct \
+    --adapter experiments/runs/lm-Llama-3.1-8B-Instruct/cad+-s777/adapter --mode view-oracle --keep-cutoff \
+    --output experiments/runs/lm-Llama-3.1-8B-Instruct/eval/cad+-s777-oracleview-cut
+```
+- Qwen seed 911은 기존 `cad-r*-s911`에서 시작하고, 비교 대상 cad+-s911(44.4 / 30.6)은 이미 있다.
+- Llama는 seed 777만 먼저 돌린다. 범위 단계가 Llama에서도 학습되는지 본 뒤 seed 911(cad+, view-cut)을 붙인다(docs/40 1.2: cad+·최종 방법 2 seed, 나머지 1).
+- Llama는 gated 모델이라 HPC에 Hugging Face 토큰과 접근 승인이 있어야 한다.

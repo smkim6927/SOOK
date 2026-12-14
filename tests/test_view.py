@@ -62,6 +62,35 @@ class ViewTests(unittest.TestCase):
                     self.assertEqual(outputs(resolve(V.as_known(d, V.late_records(d)), None)), outputs(resolve(d, V.cutoff(d))))
         self.assertGreater(n, 1000)
 
+    def test_scope_cells_script(self):
+        """scripts/scope_cells.py reads only replies cached under the run's tag and counts over- and under-cuts."""
+        import hashlib
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("scope_cells", "scripts/scope_cells.py")
+        S = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(S)
+        inputs = {i: d for i, d in V.load_inputs("f-test").items() if V.late_records(d)}
+        ids = sorted(inputs)[:6]
+        tag = "t"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "f-test").mkdir()
+            rows = []
+            for n, i in enumerate(ids):
+                gold = V.late_records(inputs[i])
+                late = gold if n < 4 else (gold + ["X9"] if n == 4 else gold[1:])  # 4 exact, 1 over, 1 under
+                key = hashlib.sha256((tag + V.scope_prompt(inputs[i])).encode()).hexdigest()[:16]
+                rows.append({"id": i, "key": key, "reply": json.dumps({"late": late})})
+            rows.append({"id": ids[0], "key": "other-tag", "reply": "{}"})  # another run's cache line is ignored
+            (Path(tmp) / "f-test" / "scopes.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+            pairs = S.scopes(Path(tmp) / "f-test", {i: inputs[i] for i in ids}, tag)
+        self.assertEqual(len(pairs), 6)
+        self.assertAlmostEqual(V.scope_score(list(pairs.values()))["exact"], 4 / 6)
+        self.assertEqual(S.cut_errors(list(pairs.values())), {"cases": 6, "over": 1 / 6, "under": 1 / 6})
+        meta = S.factorial_meta("f-test")
+        self.assertEqual(sum(len(v) for v in S.cells(pairs, meta).values()), 6)
+        self.assertTrue(all(k[0] in ("C10", "C11") for k in S.cells(pairs, meta)))
+
 
 if __name__ == "__main__":
     unittest.main()
