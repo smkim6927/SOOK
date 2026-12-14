@@ -133,6 +133,12 @@ def extract(args):
         state["g"] = state.get("g") or Generator(args.model, backend="openrouter", api_extra=extra)
         return state["g"]
     store = extraction_file(args.model)
+    if store.exists():  # replies that do not parse (cut off, refused) are asked again; the rest are reused
+        kept = [r for r in read(store) if parse(r["reply"]) is not None]
+        dropped = sum(1 for _ in store.open(encoding="utf-8")) - len(kept)
+        if dropped:
+            write(store, kept)
+            print(f"{len(kept)} saved replies reused; {dropped} that did not parse will be asked again")
     replies = cached(store, items, f"sook-case|{args.model}|{extra}", get_generate, args.max_tokens, "extract")
     print(f"{len(replies)} replies in {store}; usage {state['g'].usage if 'g' in state else 'all cached'}")
     print(f"next: python3 scripts/sook_case.py check --model {args.model}")
