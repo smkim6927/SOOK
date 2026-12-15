@@ -285,7 +285,7 @@ def check(args):
     print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}"
           + (f" ({carried} rows keep their earlier review)" if carried else ""))
     print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
-          "(transitional, retroactive, lenity, extraction, other); equivalent rows: confirm the cited paragraph")
+          f"({', '.join(WHY)}); equivalent rows: confirm the cited paragraph")
     print(f"review the rows with pick=1 first ({len(picked)}: a fixed random sample per status, {PICK}); "
           "items weights each status by its size, so the rule agreement it reports is not skewed by the sample")
 
@@ -309,21 +309,38 @@ def pick_rows(sheet, quota):
 AGREE = ("consistent", "consistent_uncertain", "equivalent")
 
 
+def both_y(v):
+    return v["events_ok"].strip().upper() == "Y" and v["anchor_ok"].strip().upper() == "Y"
+
+
+# why_differs tags for inconsistent rows. link: our citation-to-version link is wrong (the court applied another
+# article or the amended text), so the row has no valid gold. unpinned: "개정되기 전의 것" does not fix one version,
+# so the anchor-date version is not ruled out (no evidence against the rule, gold ambiguous).
+WHY = ("transitional", "retroactive", "lenity", "unpinned", "link", "extraction", "other")
+NO_GOLD = ("link", "unpinned")
+
+
 def rule_agreement(verdicts):
-    """Share of correctly extracted rows (events_ok and anchor_ok Y) whose anchor-date version is the court's,
-    estimated per status from the reviewed rows and weighted by the number of rows of that status.
-    Returns (estimate or None, {status: (reviewed, both Y, rows)})."""
-    per = {}
+    """Share of correctly extracted, correctly linked rows whose anchor-date version is the court's, estimated per
+    status from the reviewed rows and weighted by the number of rows of that status. strict counts an unpinned row
+    as a disagreement; compatible counts it as agreeing. Returns (strict, compatible, {status: (reviewed, both Y,
+    rows)}); the estimates are None until every status has reviewed rows."""
+    per, valid, unpinned = {}, {}, {}
     for status in AGREE + ("inconsistent",):
         rows = [v for v in verdicts if v["status"] == status]
         seen = [v for v in rows if v["events_ok"].strip() and v["anchor_ok"].strip()]
-        ok = [v for v in seen if v["events_ok"].strip().upper() == "Y" and v["anchor_ok"].strip().upper() == "Y"]
+        ok = [v for v in seen if both_y(v)]
         per[status] = (len(seen), len(ok), len(rows))
+        w = len(rows) / len(seen) if seen else 0.0
+        valid[status] = w * sum(v["why_differs"].strip() != "link" for v in ok)
+        unpinned[status] = w * sum(v["why_differs"].strip() == "unpinned" for v in ok)
     if any(n and not seen for seen, _, n in per.values()):
-        return None, per
-    good = {s: n * ok / seen if seen else 0.0 for s, (seen, ok, n) in per.items()}
-    total = sum(good.values())
-    return (sum(good[s] for s in AGREE) / total if total else None), per
+        return None, None, per
+    total = sum(valid.values())
+    if not total:
+        return None, None, per
+    agree = sum(valid[s] for s in AGREE)
+    return agree / total, (agree + unpinned["inconsistent"]) / total, per
 
 
 REVIEW = ("events_ok", "anchor_ok", "why_differs", "note")
@@ -375,9 +392,12 @@ def items(args):
     timelines = load_timelines({r["article_key"] for r in rows.values()})
     with Path(args.review).open(encoding="utf-8-sig") as f:
         verdicts = {r["id"]: r for r in csv.DictReader(f)}
-    out, agree = [], Counter()
+    out, agree, dropped = [], Counter(), Counter()
     for i, v in verdicts.items():
-        if v["events_ok"].strip().upper() != "Y" or v["anchor_ok"].strip().upper() != "Y":
+        if not both_y(v):
+            continue
+        if v["status"] == "inconsistent" and v["why_differs"].strip() in NO_GOLD:
+            dropped[v["why_differs"].strip()] += 1  # no valid or no single gold version: not an item
             continue
         row, obj = rows[i], parse(replies[i])
         table = history(timelines[row["article_key"]], row["date"])
@@ -396,10 +416,15 @@ def items(args):
     print(f"{n} confirmed items; the version in force on the anchor date is the court's in "
           f"{agree['consistent']} ({100 * agree['consistent'] / max(1, n):.1f}%; not weighted); "
           f"why the others differ: {dict(Counter(o['why_differs'] for o in out if not o['rule_agrees']))}")
-    est, per = rule_agreement(list(verdicts.values()))
+    if dropped:
+        print(f"left out of the items (inconsistent, both Y): {dict(dropped)}")
+    strict, compatible, per = rule_agreement(list(verdicts.values()))
     print("reviewed / both Y / rows per status:", {s: per[s] for s in per})
-    print("rule agreement among correctly extracted rows, weighted by status: "
-          + (f"{100 * est:.1f}%" if est is not None else "needs reviewed rows in every status"))
+    if strict is None:
+        print("rule agreement: needs reviewed rows in every status")
+    else:
+        print(f"rule agreement among correctly extracted and linked rows, weighted by status: {100 * strict:.1f}% "
+              f"(strict); {100 * compatible:.1f}% counting unpinned citations as compatible")
 
 
 def main(argv=None):

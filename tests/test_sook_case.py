@@ -98,10 +98,23 @@ class ReviewSampleTests(unittest.TestCase):
                      "anchor_ok": "Y" if k < reviewed else ""} for k in range(n)]
         verdicts = (rows("consistent", 200, 10, 10) + rows("consistent_uncertain", 20, 5, 5)
                     + rows("equivalent", 40, 4, 4) + rows("inconsistent", 100, 10, 5))
-        est, per = S.rule_agreement(verdicts)
+        for v in verdicts:
+            v.setdefault("why_differs", "")
+        strict, compatible, per = S.rule_agreement(verdicts)
         self.assertEqual(per["inconsistent"], (10, 5, 100))
-        self.assertAlmostEqual(est, 260 / (260 + 50))  # inconsistent: half of its 100 rows are extracted right
-        self.assertIsNone(S.rule_agreement(rows("consistent", 5, 0, 0) + rows("inconsistent", 5, 5, 5))[0])
+        self.assertAlmostEqual(strict, 260 / (260 + 50))  # inconsistent: half of its 100 rows are extracted right
+        self.assertAlmostEqual(compatible, strict)
+        none = rows("consistent", 5, 0, 0) + rows("inconsistent", 5, 5, 5)
+        for v in none:
+            v["why_differs"] = ""
+        self.assertIsNone(S.rule_agreement(none)[0])
+        # of the 5 right inconsistent rows: 2 link errors (dropped), 2 unpinned (compatible), 1 transitional
+        inc = [v for v in verdicts if v["status"] == "inconsistent" and S.both_y(v)]
+        for v, tag in zip(inc, ("link", "link", "unpinned", "unpinned", "transitional")):
+            v["why_differs"] = tag
+        strict, compatible, _ = S.rule_agreement(verdicts)
+        self.assertAlmostEqual(strict, 260 / (260 + 30))  # 100/10 * 3 valid rows
+        self.assertAlmostEqual(compatible, (260 + 20) / (260 + 30))
 
 
 if __name__ == "__main__":
