@@ -223,3 +223,19 @@ python3 scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s9
 ```
 - Llama의 seed 911 view-cut-bal은 Llama seed 777의 범위 정확도를 본 뒤 붙인다. cad+-s911은 방법과 무관하므로 먼저 돌린다.
 - 결과 md는 HPC에서 커밋한다(로컬에 추적되지 않은 같은 이름 파일이 있으면 `git pull`이 멈추므로 여기서는 커밋하지 않는다).
+
+### 4.4 4.3 체인 완료 뒤 (12/15 저녁)
+- W&B: lm/view-cut-bal/s911(Qwen), lm/view-cut-bal/s777(Llama, 300 step, 50분, 마지막 train/scope 0.002), Llama lm/cad·cad+/s911이 모두 finished. 평가 숫자는 W&B에 없고 HPC 결과 md에 있다.
+- 판정용 (CPU):
+```sh
+python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval/cad+-s911 experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s911
+L=experiments/runs/lm-Llama-3.1-8B-Instruct/eval
+python3 scripts/factorial_cells.py $L/cad+-s777 $L/cad+-s777-oracleview-cut $L/view-cut-bal-s777 $L/cad+-s911
+python3 scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s911 $L/view-cut-bal-s777
+```
+- 다음 GPU (방법이 정해졌으므로 판정과 무관하게 필요한 것): Llama view-cut-bal s911(docs/40 1.2의 2 seed), Qwen 세 번째 seed 123(cad, cad+, view-cut-bal).
+```sh
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="train eval report" SEEDS=911 CONDS="view-cut-bal" SFT0=no sh experiments/lm/run.sh && \
+STAGES="train eval report" SEEDS=123 CONDS="cad+ view-cut-bal" SFT0=no sh experiments/lm/run.sh
+```
+- W&B 점검: 12/17 09:00–10:30 KST. 이 시간에 학습을 시작하면 `WANDB_MODE=offline`으로 돌리고 나중에 `wandb sync`한다.
