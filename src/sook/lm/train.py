@@ -58,6 +58,9 @@ CONDITIONS = {
     "sft0": dict(stage=1, examples="one_per_family", target="answer"),
     "cad": dict(stage=1, examples="all", target="answer"),
     "cad+": dict(stage=2, objective="nll", target="answer"),
+    # cad+ with as many units and optimizer steps as view-cut-bal (2,400 = 1,600 pairs + 800 scope rows): the
+    # compute control for "the gain is more training" (docs/39 P4, docs/44 3.6)
+    "cad++": dict(stage=2, objective="nll", target="answer", max_pairs=2400),
     "dpo": dict(stage=2, objective="dpo", target="answer"),
     "twinpo": dict(stage=2, objective="twinpo", target="answer"),
     "twinipo": dict(stage=2, objective="twinipo", target="answer"),
@@ -574,8 +577,9 @@ def train(args):
     examples = read(args.data / "train.jsonl")
     ex = {e["id"]: e for e in examples}
     pairs = read(args.data / "pairs-train.jsonl")
-    if args.max_pairs:
-        pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(args.max_pairs, len(pairs)))
+    max_pairs = cfg.get("max_pairs", args.max_pairs)
+    if max_pairs:
+        pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(max_pairs, len(pairs)))
     drafts, inputs = {}, None
     if cfg.get("objective") == "view":
         from sook.lm.view import load_inputs

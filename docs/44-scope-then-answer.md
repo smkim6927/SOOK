@@ -158,6 +158,28 @@ f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균
 - base는 답 형식을 거의 못 맞춘다(joint 0–1%, Qwen base도 0.5–6%). 그래서 base의 2×2 표는 모든 칸 오류가 98–100%라 상호작용을 말하는 데 쓰지 않는다. 학습한 모델의 표를 쓴다.
 - base 외부 진단: ExAnte leak 84.2(Qwen 54.6), Belief-R update 27.2 / 36.6 (direct / cot; Qwen 6.3 / 1.3), ALTER GOD explicit 11.7(Qwen 40.2).
 
+## 3.6 두 번째 seed와 Llama (12/15 저녁)
+
+| run | f IID joint | f OOD 평균 | v2 IID | E_C00 | E_C01 | 누출 | 적용 비용 | 수정 비용 | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen cad+-s777 | 44.6 | 31.7 | 55.0 | 61.3 | 64.0 | 28.7 | 30.7 | 2.7 | 27.0 |
+| Qwen view-cut-bal-s777 | 47.3 | 33.6 | 55.3 | 61.7 | 68.3 | 0.7 | 12.7 | 6.7 | 0.0 |
+| Qwen cad+-s911 | 44.4 | 30.6 | 57.7 | 56.0 | 63.7 | 38.0 | 16.7 | 7.7 | 19.7 |
+| **Qwen view-cut-bal-s911** | **49.7** | **35.1** | 56.7 | 59.0 | 64.7 | **1.3** | 18.0 | 5.7 | 4.0 |
+| Llama cad+-s777 | 47.1 | 32.0 | 57.0 | 56.0 | 58.3 | 22.7 | 21.3 | 2.3 | 19.7 |
+| Llama cad+-s777 + 정답 범위 | 49.8 | | | 56.3 | 59.0 | 0.0 | 36.0 | 2.7 | 15.3 |
+| **Llama view-cut-bal-s777** | **49.4** | 31.6 | 56.5 | 55.7 | 61.7 | **−0.7** | −2.7 | 6.0 | −7.7 |
+| Llama cad+-s911 | 51.3 | | | 50.7 | 57.3 | 12.7 | 8.7 | 6.7 | 4.0 |
+
+(f OOD 평균은 `scope_cells.py`의 split별 joint 5개 평균. 빈칸은 결과 md가 필요하다.)
+
+- **H16 통과 (Qwen 두 seed):** 같은 stage-1에서 시작한 짝끼리 joint +2.7, +5.3이고 누출은 28.7 → 0.7, 38.0 → 1.3이다. f OOD도 +1.9, +4.5.
+- **Llama 재현 (seed 1개):** joint +2.3, 누출 22.7 → −0.7. 정답 범위를 준 상한(49.8)에 거의 닿는다. 다만 f OOD는 31.6으로 cad+(32.0)와 같다. Llama cad+는 seed 간 차이가 크다(47.1 대 51.3)라 seed 911 짝이 있어야 판단한다.
+- **H15:** Llama는 통과(IID pooled 95.1, OOD 94.6). Qwen s911은 IID 94.9로 0.1 모자라다(s777 94.0). v2 범위는 Qwen 74–80%, Llama 56–77%다.
+- **H17:** Qwen s911 v2 IID 56.7(cad+ 57.7, −1.0, 경계), Llama 56.5(57.0, −0.5).
+- **E_C01 (수정만 있고 컷오프 없는 칸):** 세 짝 모두 오른다(+4.3, +1.0, +3.4, 평균 +2.9). 각각은 표준오차(약 3.9) 안이지만 방향이 같다. 컷오프가 없는 칸이라 다시 쓰기가 일어나지 않는다. 학습이 정정을 덜 반영하게 만들었을 가능성이 있어, 세 번째 seed와 cad++ 대조에서 다시 본다. 논문에는 비용으로 적는다.
+- **계산량 대조군 `cad++`:** view-cut-bal은 학습 단위 2,400개(300 step), cad+는 1,600개(200 step)다. cad++는 cad+에 쌍 2,400개를 줘 단위와 step을 맞춘다.
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -239,3 +261,12 @@ MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="train eval report" SEEDS=911 COND
 STAGES="train eval report" SEEDS=123 CONDS="cad+ view-cut-bal" SFT0=no sh experiments/lm/run.sh
 ```
 - W&B 점검: 12/17 09:00–10:30 KST. 이 시간에 학습을 시작하면 `WANDB_MODE=offline`으로 돌리고 나중에 `wandb sync`한다.
+
+### 4.5 오늘 밤 (12/15)
+```sh
+git pull
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="train eval report" SEEDS=911 CONDS="view-cut-bal" SFT0=no sh experiments/lm/run.sh && \
+STAGES="train eval report" SEEDS="777 911" CONDS="cad++" SFT0=no sh experiments/lm/run.sh && \
+STAGES="train eval report" SEEDS=123 CONDS="cad+ view-cut-bal" SFT0=no sh experiments/lm/run.sh
+```
+- 순서: Llama 짝 완성(약 1.5시간) → Qwen cad++ 두 seed(약 4–5시간) → Qwen seed 123(약 6시간). 합쳐 약 12시간(추정).

@@ -107,6 +107,8 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(len(out), 300 + 2 * len(want))
         self.assertIn("scope", {k for k, _ in out[:50]})  # spread through the run, not appended
         self.assertEqual(T.CONDITIONS["view-cut-bal"]["stream"], "view-cut")
+        # the compute control has as many units as view-cut-bal: 1,600 pairs + two passes over the v2 cutoff worlds
+        self.assertEqual(T.CONDITIONS["cad++"]["max_pairs"], 1600 + 2 * len(want))
 
 
 if __name__ == "__main__":
