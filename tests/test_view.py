@@ -154,5 +154,40 @@ class PromptBaselineTests(unittest.TestCase):
                 self.assertEqual(summary["splits"]["f-test"]["scope"]["exact"], 1.0)
 
 
+class CritiqueTests(unittest.TestCase):
+    """sook.lm.critique (TCFT-style baseline): the leaked outputs, the candidate and the exact critique."""
+
+    def test_leaked_outputs_and_targets(self):
+        from sook.lm import critique as K
+        from sook.lm import train as T
+        from sook.lm.data import example
+        some = after = 0
+        for i in range(10):
+            fam = {c["variant"]: c for c in F.family("dev", i)}
+            for variant, c in fam.items():
+                d, over = c["input"], K.leaked(c["input"])
+                if V.cutoff(d) is None:
+                    self.assertEqual(over, {})
+                    continue
+                known = outputs(resolve(d, V.cutoff(d)))
+                self.assertTrue(all(known[f] != v for f, v in over.items()))
+                self.assertEqual({**known, **over}, outputs(resolve(d, None)))
+                ex = example(c, "f")
+                cand = T.response(ex, "answer", over)
+                self.assertEqual(cand != T.response(ex, "answer"), bool(over))
+                prompt = K.critique_prompt(d, cand)
+                self.assertTrue(prompt.endswith("## Candidate answer\n" + cand) and "8. Critique" in prompt)
+                target = json.loads(K.critique_target(over))
+                self.assertEqual(target, {"violations": list(over), "verdict": "inadmissible" if over else "admissible"})
+                some += bool(over)
+                # the leak the 2x2 measures: on C11 with the correction logged after the cutoff, using it changes outputs
+                if variant == "C11" and c["factors"]["factorial"]["after_cutoff"]:
+                    after += 1
+                    self.assertTrue(over)
+        self.assertGreater(some, 5)
+        self.assertGreater(after, 0)
+        self.assertEqual(T.CONDITIONS["tcft"]["stream"], "cad+")
+
+
 if __name__ == "__main__":
     unittest.main()

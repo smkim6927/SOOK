@@ -25,11 +25,14 @@ def main(argv=None):
     p.add_argument("--output", type=Path, default=ROOT / "data/processed/jtd-factorial")
     p.add_argument("--seed", type=int, default=911)
     p.add_argument("--scale", type=float, default=1.0, help="multiply every split size (smoke runs)")
+    p.add_argument("--splits", nargs="+", help="only these splits (e.g. a fresh test set under a new --seed)")
     args = p.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     manifest = {"benchmark": "SOOK-JTD factorial", "release": "1.0", "seed": args.seed, "cells": factorial.CELLS,
                 "sizes": {}, "files": {}, "counts": {}}
     for split, n in SIZES.items():
+        if args.splits and split not in args.splits:
+            continue
         n = max(2, int(n * args.scale))
         cases = list(factorial.generate_split(split, n, args.seed))
         path = args.output / f"{split}.jsonl"

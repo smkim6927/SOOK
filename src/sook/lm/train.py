@@ -82,6 +82,11 @@ CONDITIONS = {
                       own=False, gamma=1.0, infer="selective"),
     "cfr": dict(stage=3, objective="rlcr", target="answer", infer="selective"),
     # scope, then answer (docs/44): list the records the cutoff excludes, answer the case rewritten without them
+    # Critique fine-tuning in the style of TCFT (sook.lm.critique): per world, the critique of a candidate answer
+    # (gold, or the answer with the cutoff ignored); the tuned model answers directly. Same pairs and order as
+    # cad+. tcft-mix keeps the answer NLL beside the critique, so the output format is still trained.
+    "tcft": dict(stage=2, objective="critique", target="answer", answer=False, stream="cad+"),
+    "tcft-mix": dict(stage=2, objective="critique", target="answer", answer=True, stream="cad+"),
     "view": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=False),
     "view-cut": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=True),  # cutoff line kept
     # view-cut plus scope-only rows over every v2 training world with a cutoff (two passes): in the sampled pairs
@@ -450,6 +455,30 @@ def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False):
     return total
 
 
+def critique_loss(model, enc, a, b, inputs, device, log, rng, with_answer):
+    """TCFT-style NLL of a pair: per world, the critique of one candidate answer (the gold answer, or, half the
+    time where it differs, the answer with the cutoff ignored); `with_answer` adds the usual answer NLL. Every
+    row weighs 1/2, as a world's answer does in cad+."""
+    from sook.lm import critique as K
+    from sook.lm import objectives as O
+    total = 0.0
+    for w in (a, b):
+        data = inputs[w["id"]]
+        over = K.leaked(data)
+        if rng.random() < 0.5:
+            over = {}
+        rows = [(K.critique_prompt(data, response(w, "answer", over)), K.critique_target(over))]
+        if with_answer:
+            rows.insert(0, (w["prompt"], response(w, "answer")))
+        _, logits, batch, _ = logps(model, enc, rows, device)
+        labels = batch.labels[:, -batch.keep:]
+        for i, name in enumerate(("nll", "critique") if with_answer else ("critique",)):
+            loss = O.nll(logits[i:i + 1], labels[i:i + 1])
+            total = total + loss / 2
+            log[name].append(loss.item())
+    return total
+
+
 def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts=None, inputs=None):
     """Loss of one micro-step (the caller divides by the accumulation); None when it has no gradient."""
     import torch
@@ -462,6 +491,9 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
         loss = O.nll(logits, batch.labels[:, -batch.keep:])
         log["scope"].append(loss.item())
         return loss / 2  # the weight of a scope row in view_loss
+    if cfg.get("objective") == "critique":
+        p = pairs[ref_id]
+        return critique_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, rng, cfg.get("answer", False))
     if cfg.get("objective") == "view":
         p = pairs[ref_id]
         return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, cfg.get("keep_cutoff", False))
@@ -581,7 +613,7 @@ def train(args):
     if max_pairs:
         pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(max_pairs, len(pairs)))
     drafts, inputs = {}, None
-    if cfg.get("objective") == "view":
+    if cfg.get("objective") in ("view", "critique"):
         from sook.lm.view import load_inputs
         inputs = load_inputs("train", args.v2, args.factorial)
     if cfg.get("objective") == "cfr":
@@ -632,7 +664,7 @@ def train(args):
             for g, lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 g["lr"] = lr * schedule(step, total, warmup)
             log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated", "repair", "corrupted",
-                                   "flagged", "unflagged_wrong", "acc", "brier", "nll_conf", "scope")}
+                                   "flagged", "unflagged_wrong", "acc", "brier", "nll_conf", "scope", "critique")}
             optimizer.zero_grad(set_to_none=True)
             for unit in units[step * args.accumulate:(step + 1) * args.accumulate]:
                 loss = step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, log, drafts, inputs)
@@ -650,7 +682,7 @@ def train(args):
                 wb.log({f"train/{k}": v for k, v in values.items()})
             if bar is not None:
                 bar.set_postfix({k: f"{v:.3f}" for k, v in values.items()
-                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier", "scope")},
+                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier", "scope", "critique")},
                                 refresh=False)
                 bar.update(1)
             if (step + 1) % args.save_every == 0 or step + 1 == total:

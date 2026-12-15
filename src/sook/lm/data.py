@@ -154,13 +154,15 @@ def read(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def build(v2, fac, output, lang="en", seed=911):
+def build(v2, fac, output, lang="en", seed=911, only=None):
     output.mkdir(parents=True, exist_ok=True)
     manifest = {"files": {}, "counts": {}, "instruction_sha": hashlib.sha256(instruction(lang).encode()).hexdigest()[:12]}
     plan = {"train": [("v2", "train"), ("f", "train")], "dev": [("v2", "dev"), ("f", "dev")]}
     plan.update({f"v2-{s}": [("v2", s)] for s in V2_SPLITS if s.startswith("test")})
     plan.update({f"f-{s}": [("f", s)] for s in F_SPLITS if s.startswith("test")})
     rng = Random(f"lm/{seed}/b0")
+    if only:  # e.g. the f- test splits of a fresh factorial build
+        plan = {k: v for k, v in plan.items() if k in only}
     for name, parts in plan.items():
         examples, pairs = [], []
         for source, split in parts:
@@ -196,8 +198,9 @@ def main(argv=None):
     p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"))
     p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"))
     p.add_argument("--output", type=Path, default=Path("data/processed/lm"))
+    p.add_argument("--only", nargs="+", help="build only these splits (names as written, e.g. f-test)")
     args = p.parse_args(argv)
-    build(args.v2, args.factorial, args.output)
+    build(args.v2, args.factorial, args.output, only=args.only)
 
 
 if __name__ == "__main__":

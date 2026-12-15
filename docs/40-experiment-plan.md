@@ -208,3 +208,25 @@ STAGES=report sh experiments/lm/run.sh     # HPC: 학습 모델 표 + API 표 + 
    - 재시도 뒤에도 실패한 요청이 있으면 실행이 멈춘다. 같은 명령을 다시 돌리면 저장된 응답은 건너뛰고 이어서 한다(최대 255개만 다시 요청).
    - 인증·잔액·모델 id 오류(401, 402, 403, 404)는 재시도 없이 바로 멈춘다.
    - `unparsed`는 모델이 답 형식을 어긴 비율이다. API 오류가 아니고 오답으로 센다. 시험 실행에서 높으면 그 모델의 reasoning 설정과 출력 길이를 먼저 본다.
+
+## 8. 12/16 재편: scope-then-answer 채택 이후 (자세한 명령은 44번 4.6·4.7)
+
+원칙: GPU 학습을 먼저 한다. 이미 발표된 방법(RLCR, TCFT, Asai식 프롬프트)과 공개 진단(ExAnte, Belief-R, ALTER)을 같은 표에 놓을 수 있게 한다.
+
+| 곳 | 순서 | 실험 | 논문 위치 |
+|---|---|---|---|
+| HPC | H1 | cad++ 3 seed (계산량 대조군) | 본문 표 |
+| HPC | H2 | TCFT식 비평 학습 tcft, tcft-mix (44번 3.8) | 본문 표 |
+| HPC | H3 | Llama cad++, tcft-mix | 본문 표 (두 번째 모델) |
+| HPC | H4 | 학습 모델 ablation: answer, recall, view-list, view-list-oracle, view-oracle | 본문 ablation |
+| HPC | H5 | 학습 모델의 외부 진단 (39번 P7) | 본문 또는 부록 |
+| HPC | H6 | 새 f-test 최종 평가 (방법 고정 뒤 한 번) | 본문 주 표 |
+| HPC | 여유 | pass@k(누출 칸에서 k번 샘플), 범위→다시 쓰기→답 rollout에 GRPO, Llama 세 번째 seed | 부록 |
+| 연구실 | L1 | 학습 안 한 API 모델 12 split + 외부 진단 | 본문: 누출의 일반성 |
+| 연구실 | L2 | 프롬프트 비교 5종 (API 모델 2개) | 본문 ablation |
+| 연구실 | L3 | reasoning 켬 대 끔 | 부록 |
+| 연구실 | L4 | SOOK-Case v2 재추출 140행 | 부록 파일럿 |
+| 연구실 | L5 | 새 f-test를 API 모델로 (HPC와 해시 대조 뒤) | 본문 주 표 |
+
+- 이미 있는 발표 방법 대응 행: RLCR(rlcr-only, cfr), RLVR(grpo), DPO(dpo). 이번에 더하는 것은 TCFT식과 Asai식(recall)이다.
+- 4장의 ablation 표(A1–B5)는 CFR 기준이라 부록으로 내린다. 본문 ablation은 44번 3.7의 mode 비교와 view-cut 대 view-cut-bal, 컷오프 줄 유무다.

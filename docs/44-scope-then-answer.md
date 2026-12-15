@@ -195,6 +195,16 @@ f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균
 - 기대: view-list < view이면 "목록을 알려 주는 것만으로는 누출이 남고, 입력을 바꿔야 한다"는 주장이 선다. 같으면 주장을 "범위를 명시하는 것"으로 좁힌다.
 - 코드: `src/sook/lm/evaluate.py` (`RECALL`, `list_note`, `VIEW_MODES`), `experiments/lm/run.sh` api 단계의 `API_MODES`.
 
+## 3.8 TCFT식 비평 학습 기준선 (12/16 구현)
+- **근거:** TCFT(Ding et al., NeurIPS 2026 poster)는 답을 모방시키지 않는다. 질의, 컷오프, 후보 답을 주고 그 답이 컷오프에서 허용되는지 판정하고 누출을 짚는 비평을 NLL로 학습시킨다. 원 논문은 teacher 모델이 비평을 만든다.
+- **확인하지 못한 것:** 12/16에 웹 읽기 한도로 논문 본문을 다시 읽지 못했다. 추론은 비평 미세조정의 관례대로 "학습한 모델이 직접 답한다"고 가정했다. 표에 TCFT라고 적기 전에 추론 절과 학습 데이터 구성을 확인한다. 그 전까지 이름은 "TCFT식"이다.
+- **구현 (`src/sook/lm/critique.py`, 조건 `tcft`, `tcft-mix`):**
+  - 후보 답: 정답, 또는 컷오프를 무시했을 때의 답(해석기가 모든 기록을 쓴 답). 두 답이 다른 세계에서는 반반으로 고른다.
+  - 비평 정답: `{"violations": ["R2", "D1"], "verdict": "inadmissible"}`. 컷오프 뒤 기록을 써야만 나오는 출력의 id와 판정이다. teacher 없이 해석기로 정확히 만든다.
+  - `tcft`는 비평만 학습한다. `tcft-mix`는 답 NLL과 비평을 각각 1/2로 학습한다. 둘 다 cad+와 같은 쌍 1,600개를 같은 순서로 쓴다(200 step).
+  - seed 777의 학습 쌍 기준: 세계 3,200개 중 컷오프가 있는 것 1,255개, 컷오프를 무시하면 답이 달라지는 것 1,102개다. 그래서 비평 행의 약 17%가 위반이다(컷오프가 있는 세계에서는 약 44%).
+- **읽는 법:** tcft-mix가 누출을 줄이면 "판정 감독만으로도 된다"는 뜻이고, 우리 방법의 이점은 입력 다시 쓰기의 추가분으로 좁혀 쓴다. 줄이지 못하면 CFR과 같은 방향이다(판정할 줄 알아도 답에 반영하지 않음).
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -313,3 +323,43 @@ STAGES=api API_MAIN=no API_MODELS="<id>" API_TAG=reasoning API_EXTRA='{"reasonin
 - 결과는 `experiments/runs/api-lm/<모델>[-tag][-mode]/`에 쌓인다. 집계 파일만 HPC로 옮겨 `report`에 넣는다(docs/40 7.3).
 - 2026-12 OpenRouter 목록(일부만 읽음): 최상위 모델 다수가 reasoning 필수다. 그래서 "reasoning 끔"은 끌 수 있는 모델에서만 지키고, 필수인 모델은 effort low로 따로 표시한다.
 - HPC에서도 같은 비교를 학습 모델에 돌린다(cad+, view-cut-bal에 `--mode view-list` 등). 그래야 ablation 표가 학습 전후로 이어진다.
+
+### 4.7 HPC 대기열 (12/16, GPU 학습 우선)
+W&B 확인(12/16 00:35): 4.4 체인이 끝났다(Llama view-cut-bal s911, Qwen seed 123의 cad·cad+·view-cut-bal). **cad++는 아직 돌지 않았다.**
+
+| 순서 | 종류 | 내용 | 시간(추정) |
+|---|---|---|---|
+| H0 | 테스트 | 새 조건(cad++, tcft, tcft-mix) 학습 경로 | 2분 |
+| H1 | 학습 | Qwen cad++ seed 777·911·123 (계산량 대조군) | 2.7h |
+| H2 | 학습 | Qwen tcft-mix, tcft seed 777 (발표된 학습 방법 기준선) | 1.9h |
+| H3 | 학습 | Llama cad++, tcft-mix seed 777 | 1.8h |
+| H4 | 평가 | `ablate`: view-cut-bal에 answer·recall·view-list·view-list-oracle·view-oracle, cad+에 recall·view-list-oracle·view-oracle (f-test, v2-test_iid) | 2.5h |
+| H5 | 평가 | `diagrun`: ExAnte, Belief-R, ALTER를 학습 모델에 (cad+, dpo, tcft-mix, view-cut-bal) | 1.2h |
+| H6 | 평가 | `fresh`: 새 f-test(seed 2027)에서 최종 점수. **방법을 고정한 뒤 한 번만** | 5h |
+
+```sh
+cd ~/sumin_data/sook && git pull
+PYTHONPATH=$PWD/src:$PWD ./.venv-lm/bin/python -m unittest tests.test_view tests.test_lm -k view      # H0
+L=meta-llama/Llama-3.1-8B-Instruct
+STAGES="train eval" SEEDS="777 911 123" CONDS="cad++" SFT0=no sh experiments/lm/run.sh && \
+STAGES="train eval" SEEDS=777 CONDS="tcft-mix tcft" SFT0=no sh experiments/lm/run.sh && \
+MODEL=$L STAGES="train eval" SEEDS=777 CONDS="cad++ tcft-mix" SFT0=no sh experiments/lm/run.sh && \
+STAGES=ablate ABL_RUNS="view-cut-bal-s777 view-cut-bal-s911 view-cut-bal-s123" \
+    ABL_MODES="answer recall view-list view-list-oracle view-oracle" sh experiments/lm/run.sh && \
+STAGES=ablate ABL_RUNS="cad+-s777 cad+-s911 cad+-s123" ABL_MODES="recall view-list-oracle view-oracle" sh experiments/lm/run.sh && \
+MODEL=$L STAGES=ablate ABL_RUNS="view-cut-bal-s777 view-cut-bal-s911" \
+    ABL_MODES="answer recall view-list view-list-oracle view-oracle" sh experiments/lm/run.sh && \
+MODEL=$L STAGES=ablate ABL_RUNS="cad+-s777 cad+-s911" ABL_MODES="recall view-list-oracle view-oracle" sh experiments/lm/run.sh && \
+STAGES="diagrun report" DIAG_RUNS="cad+-s777 dpo-s777 tcft-mix-s777 view-cut-bal-s777" sh experiments/lm/run.sh && \
+MODEL=$L STAGES="diagrun report" DIAG_RUNS="cad+-s777 dpo-s777 tcft-mix-s777 view-cut-bal-s777" sh experiments/lm/run.sh
+```
+- 결과: 학습 조건은 `eval/<run>`, ablation은 `eval/<run>-<mode>`, 외부 진단은 `runs/diag-<모델>-<run>`에 쌓이고 결과 md에 함께 나온다.
+- view-list는 같은 adapter의 view 평가에서 나온 범위 응답(`scopes.jsonl`)을 복사해 쓴다.
+- **H6 (방법 고정 뒤에):**
+```sh
+STAGES="fresh report" FRESH_RUNS="base cad+-s777 cad+-s911 cad+-s123 cad++-s777 cad++-s911 cad++-s123 dpo-s777 grpo-s777 \
+    tcft-s777 tcft-mix-s777 view-cut-s777 view-cut-bal-s777 view-cut-bal-s911 view-cut-bal-s123" sh experiments/lm/run.sh
+python3 scripts/scope_cells.py --factorial data/processed/jtd-factorial-s2027 experiments/runs/lm-Qwen3-8B/eval-fresh/view-cut-bal-s*
+```
+- **새 f-test 해시 기준 (12/16, 이 작업공간에서 생성):** `fresh files` 줄이 f-test `0ca965ce526f`, ood_depth `2193d3af7751`, ood_ops `20eeb46d7864`, ood_roles `95f38cfd9d95`, ood_time `8e67e5a14f0b`, ood_arity `d6388b767e69`로 나와야 한다. 기존 factorial 전체(7,200 사례)와 입력이 같은 사례는 0건이다.
+- 연구실 서버에서 새 f-test를 API 모델로 평가할 때: `STAGES=fresh FRESH_RUNS=""`로 데이터를 만들고 해시를 대조한 뒤, `STAGES=api API_MAIN=no API_TAG=fresh API_DATA=data/processed/lm-fresh-s2027 API_FACTORIAL=data/processed/jtd-factorial-s2027 API_MODES="answer view view-oracle" API_MODE_SPLITS="f-test f-test_ood_depth f-test_ood_ops f-test_ood_roles f-test_ood_time f-test_ood_arity"`.

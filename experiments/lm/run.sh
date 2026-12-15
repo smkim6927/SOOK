@@ -32,8 +32,14 @@
 #              its scope replies) adds prompt-only comparisons on
 #              API_MODE_SPLITS (default f-test v2-test_iid); API_MAIN=no skips the 12 splits and diagnostics;
 #              API_TAG names a variant (e.g. reasoning on) and API_MAX_NEW_TOKENS raises the output budget;
+#              API_DATA and API_FACTORIAL point the API_MODES runs at another build (the fresh test set);
 #              API_EXTRA (JSON merged into each request), key from OPENROUTER_API_KEY in the environment;
 #              check prices first: python scripts/api_cost.py --model <id> ...
+#   ablate     eval-only comparisons on finished adapters: ABL_RUNS="<run> ...", ABL_MODES (default recall view
+#              view-oracle view-list view-list-oracle), ABL_SPLITS (default f-test v2-test_iid) -> $lm/eval/<run>-<mode>
+#   diagrun    ExAnte, Belief-R, ALTER on finished adapters: DIAG_RUNS="<run> ..." -> $runs/diag-<model>-<run>
+#   fresh      a fresh factorial test set (FRESH_SEED, default 2027) and the final score of FRESH_RUNS="base <run> ..."
+#              on it, once -> $lm/eval-fresh/<run>
 #   report     experiments/lm/results-<model>.md
 set -eu
 cd "$(dirname "$0")/../.."
@@ -161,6 +167,59 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name" --tau $TAUS
         done
         ;;
+    ablate)  # eval-only comparisons on finished adapters (docs/44 3.7): ABL_RUNS="cad+-s777 view-cut-bal-s777"
+        need "$PY_EVAL" PY_EVAL
+        for run in ${ABL_RUNS:?set ABL_RUNS to run folder names}; do
+            [ -e "$lm/$run/done" ] || { echo "skip $run: not trained"; continue; }
+            for mode in ${ABL_MODES:-recall view view-oracle view-list view-list-oracle}; do
+                out="$lm/eval/$run-$mode"
+                case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
+                if [ "$mode" = view-list ]; then  # the scope replies of this adapter's view eval: list used, not rewritten
+                    src="$lm/eval/$run"; [ -e "$src/f-test/scopes.jsonl" ] || src="$lm/eval/$run-view"
+                    for f in "$src"/*/scopes.jsonl; do
+                        [ -f "$f" ] || continue
+                        to="$out/$(basename "$(dirname "$f")")"; mkdir -p "$to"
+                        [ -f "$to/scopes.jsonl" ] || cp "$f" "$to/"
+                    done
+                fi
+                [ -s "$out/summary.json" ] || "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$lm/$run/adapter" \
+                    --mode "$mode" $keep --splits ${ABL_SPLITS:-f-test v2-test_iid} --output "$out"
+            done
+        done
+        ;;
+    diagrun)  # published diagnostics (ExAnte, Belief-R, ALTER) on finished adapters: DIAG_RUNS="cad+-s777 ..."
+        need "$PY_EVAL" PY_EVAL
+        "$PY_EVAL" scripts/fetch_external.py --datasets exante beliefr alter
+        for run in ${DIAG_RUNS:?set DIAG_RUNS to run folder names}; do
+            [ -e "$lm/$run/done" ] || { echo "skip $run: not trained"; continue; }
+            "$PY_EVAL" -m evaluation.diagnose --model "$MODEL" --adapter "$lm/$run/adapter" --output "$runs/diag-$tag-$run" \
+                --conditions exante:qa beliefr:direct alter:hints alter:explicit alter:shuffled
+        done
+        ;;
+    fresh)  # a fresh factorial test set (new generator seed), scored once for the final table (docs/40 1.3)
+        need "$PY_EVAL" PY_EVAL
+        fseed=${FRESH_SEED:-2027}
+        fd=data/processed/jtd-factorial-s$fseed
+        ld=data/processed/lm-fresh-s$fseed
+        fsplits="test test_ood_depth test_ood_ops test_ood_roles test_ood_time test_ood_arity"
+        [ -s "$fd/manifest.json" ] || "$PY_EVAL" scripts/build_jtd_factorial.py --output "$fd" --seed "$fseed" --splits $fsplits
+        [ -s "$ld/manifest.json" ] || "$PY_EVAL" -m sook.lm.data --factorial "$fd" --output "$ld" \
+            --only $(for s in $fsplits; do printf 'f-%s ' "$s"; done)
+        "$PY_EVAL" -c "import json,sys; m=json.load(open(sys.argv[1])); print('fresh files:', {k: v[:12] for k, v in m['files'].items() if not k.startswith('pairs')})" "$ld/manifest.json"
+        for run in ${FRESH_RUNS:-}; do  # base, or run folder names; view adapters keep their own decoding mode
+            out="$lm/eval-fresh/$run"
+            [ -s "$out/summary.json" ] && continue
+            if [ "$run" = base ]; then
+                "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --data "$ld" --factorial "$fd" \
+                    --splits $(for s in $fsplits; do printf 'f-%s ' "$s"; done) --output "$out"
+            else
+                [ -e "$lm/$run/done" ] || { echo "skip $run: not trained"; continue; }
+                # shellcheck disable=SC2086
+                "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$lm/$run/adapter" --data "$ld" --factorial "$fd" \
+                    --splits $(for s in $fsplits; do printf 'f-%s ' "$s"; done) --output "$out" --tau $TAUS
+            fi
+        done
+        ;;
     goldnll)
         need "$PY_TRAIN" PY_TRAIN
         "$PY_TRAIN" -m sook.lm.goldnll --model "$MODEL" --base --output "$lm/goldnll-dev.json" "$lm"/*-s*
@@ -194,6 +253,7 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 fi
                 "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
                     ${API_MAX_NEW_TOKENS:+--max-new-tokens $API_MAX_NEW_TOKENS} --mode "$mode" $keep \
+                    ${API_DATA:+--data "$API_DATA"} ${API_FACTORIAL:+--factorial "$API_FACTORIAL"} \
                     --splits ${API_MODE_SPLITS:-f-test v2-test_iid} --output "$runs/api-lm/$name-$mode"
             done
         done
@@ -215,6 +275,12 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 echo
             fi
             [ -d "$runs/diag-$tag" ] && "$PY_EVAL" -m evaluation.diagnose --report "$runs/diag-$tag"
+            for d in "$runs/diag-$tag"-*; do [ -d "$d" ] && "$PY_EVAL" -m evaluation.diagnose --report "$d"; done
+            if [ -d "$lm/eval-fresh" ]; then
+                echo "## Fresh factorial test (seed ${FRESH_SEED:-2027}, scored once)"
+                "$PY_EVAL" -m sook.lm.evaluate --report "$lm"/eval-fresh/*
+                echo
+            fi
             echo
             [ -s "$runs/jtdf-$tag/factorial.md" ] && { echo "## 2x2 factorial, base model"; cat "$runs/jtdf-$tag/factorial.md"; }
             echo

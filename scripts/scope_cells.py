@@ -67,6 +67,9 @@ def factorial_meta(split, factorial=Path("data/processed/jtd-factorial")):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folders", type=Path, nargs="+")
+    p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"))
+    p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"),
+                   help="the build the folders were scored on (eval-fresh: data/processed/jtd-factorial-s2027)")
     args = p.parse_args(argv)
     head = ["| run | split | cases with a cutoff | scope exact | id precision | id recall | unparsed | over-cut | "
             "under-cut | joint |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
@@ -77,7 +80,7 @@ def main(argv=None):
         for split, res in summary["splits"].items():
             if not (folder / split / "scopes.jsonl").exists():
                 continue
-            pairs = scopes(folder / split, V.load_inputs(split), summary.get("tag"))
+            pairs = scopes(folder / split, V.load_inputs(split, args.v2, args.factorial), summary.get("tag"))
             if split.startswith(("v2-test", "f-test")):  # H15 is judged on the test splits only
                 pooled["OOD" if "_ood_" in split else "IID"] += pairs.values()
             parts = {split: pairs}
@@ -90,7 +93,7 @@ def main(argv=None):
                 head.append(f"| {folder.name} | {name} | {s['cases']} | {pct(s['exact'])} | {pct(s['precision'])} | "
                             f"{pct(s['recall'])} | {pct(s['unparsed'])} | {pct(e['over'])} | {pct(e['under'])} | {joint} |")
             if split.startswith("f-"):
-                for (variant, when), cp in cells(pairs, factorial_meta(split)).items():
+                for (variant, when), cp in cells(pairs, factorial_meta(split, args.factorial)).items():
                     cs, ce = V.scope_score(cp), cut_errors(cp)
                     by_cell.append(f"| {folder.name} | {split} | {variant} {when} | {cs['cases']} | {pct(cs['exact'])} | "
                                    f"{pct(ce['over'])} | {pct(ce['under'])} |")

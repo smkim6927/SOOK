@@ -333,6 +333,14 @@ class TrainingTests(unittest.TestCase):
         config = json.loads((self.root / "view-bal" / "config.json").read_text())
         self.assertEqual(config["objective"]["scope_extra"], ["v2", 2])
         self.assertTrue(config["objective"]["keep_cutoff"])
+        for cond, keys in (("tcft-mix", {"nll", "critique"}), ("tcft", {"critique"})):
+            hist = self.run_condition(cond, self.root / cond, init=stage1, steps=3,
+                                      extra=("--v2", str(self.root / "v2"), "--factorial", str(self.root / "f")))
+            logged = set().union(*hist)
+            self.assertTrue(keys <= logged)
+            self.assertEqual("nll" in logged, cond == "tcft-mix")
+            self.assertTrue(all(math.isfinite(r["critique"]) for r in hist if "critique" in r))
+            self.assertNotIn("infer", json.loads((self.root / cond / "config.json").read_text())["objective"])
 
     def test_repair_weights_align(self):
         from transformers import AutoTokenizer
