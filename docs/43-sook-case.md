@@ -102,6 +102,22 @@
   - 모델 평가는 47문항이라 구간이 넓다(±14점 정도). 시간이 남을 때만 API 모델로 한다.
   - 더 늘리려면 추출 프롬프트를 고쳐야 한다(환산 날짜 금지, 여러 기간이면 보류). 그러면 재추출과 재확인이 필요해 지금 일정에는 넣지 않는다.
 
+### 3.5 v2 추출 시험 (12/15 구현)
+- **v2 프롬프트:**
+  - 판결문에 연·월·일이 모두 있는 날짜만 쓰고, 기간만 있으면 `date: null`과 `period`(판결문 표현)로 쓴다.
+  - 기준이 여러 기간·거래로 나뉘거나 날짜가 없으면 `anchor: null`(보류)이다.
+  - `article_applied`: 법원이 이 조문을 직접 적용했는가. false면 `not_applied`로 빠진다. 3.4의 link 오류를 추출 단계에서 거르려는 것이다.
+- **검사:** v2에서는 환산 날짜를 인정하지 않는다(`date_ok(derived=False)`). 날짜 없는 사건은 기준 사건이 될 수 없다.
+- **파일:** `extract-<모델>-v2.jsonl`, `review-<모델>-v2.csv`, `items-v2.jsonl`. 기존 `review.csv`는 건드리지 않는다. `--prev review.csv`가 v1 판정과 메모를 `prev_*` 열로 옆에 보여 준다(참고용, 판정은 새로 한다).
+- **시험:** v1에서 확인한 140행만 다시 추출한다(`--only-picked`). 둘 다 Y가 70% 이상이면(v1 41%) 나머지 460행으로 넓히고, 아니면 부록 파일럿으로 확정한다.
+
+```sh
+python3 scripts/sook_case.py extract --model <id> --prompt v2 --only-picked data/processed/sook_case/review.csv
+python3 scripts/sook_case.py check --model <id> --prompt v2 --prev data/processed/sook_case/review.csv
+# review-<id>-v2.csv의 140행 확인 뒤
+python3 scripts/sook_case.py items --model <id> --prompt v2
+```
+
 ## 4. 논문에 쓰는 결과
 - **규칙 검증:** 확인된 행 중 "기준 사건 날짜에 시행 중인 판본"이 법원이 적용한 판본과 같은 비율과, 다른 행의 이유 분포. 이유가 경과조치나 유리한 신법이면, SOOK-JTD가 조항(경과조치, 예외, 경한 신법)으로 모델링한 현상이 실제로 있다는 근거가 된다.
 - **모델 평가:** API 모델(연구실 서버)과 학습 모델(HPC, 전이)의 정답률. 조건은 둘이다.

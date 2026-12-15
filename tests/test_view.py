@@ -111,5 +111,48 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(T.CONDITIONS["cad++"]["max_pairs"], 1600 + 2 * len(want))
 
 
+class PromptBaselineTests(unittest.TestCase):
+    """sook.lm.evaluate modes recall (Asai-style) and view-list(-oracle): which prompts reach the model."""
+
+    def run_mode(self, mode):
+        import tempfile
+        from sook.lm import evaluate as E
+        seen = []
+
+        def generate(prompts, max_new_tokens, bar=None):
+            seen.extend((p, max_new_tokens) for p in prompts)
+            return ['{"late": ["E1"]}' if "8. Scope" in p else "{}" for p in prompts]
+        with tempfile.TemporaryDirectory() as tmp:
+            args = E.parse(["--mode", mode, "--splits", "f-test", "--limit", "3", "--output", tmp, "--model", "fake"])
+            E.run(args, generate=generate)
+            summary = json.loads((Path(tmp) / "summary.json").read_text())
+        return seen, summary
+
+    def test_recall(self):
+        from sook.lm import evaluate as E
+        seen, summary = self.run_mode("recall")
+        self.assertTrue(seen and all(p.endswith(E.RECALL) and n == 512 + E.RECALL_TOKENS for p, n in seen))
+        self.assertEqual(summary["max_new_tokens"], 512 + E.RECALL_TOKENS)
+
+    def test_list_modes_keep_the_case(self):
+        from sook.lm import evaluate as E
+        inputs = V.load_inputs("f-test")
+        for mode in ("view-list-oracle", "view-list"):
+            seen, summary = self.run_mode(mode)
+            answers = [p for p, _ in seen if "8. Scope" not in p]
+            noted = [p for p in answers if "after the query's cutoff (do not use them)" in p]
+            self.assertTrue(noted)
+            for p in noted:  # the original prompt, unchanged, with the list under it
+                original = p.split("\n\nRecords logged or issued after")[0]
+                self.assertTrue(any(V.cutoff(d) is not None and original.endswith(V.render(d, "en", "neutral"))
+                                    for d in inputs.values()))
+            if mode == "view-list":  # the model's list (E1), not the true one
+                self.assertTrue(all(p.endswith(E.list_note(["E1"])) for p in noted))
+                self.assertTrue(any("8. Scope" in p for p, _ in seen))
+            else:
+                self.assertFalse(any("8. Scope" in p for p, _ in seen))
+                self.assertEqual(summary["splits"]["f-test"]["scope"]["exact"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

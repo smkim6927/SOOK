@@ -180,6 +180,21 @@ f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균
 - **E_C01 (수정만 있고 컷오프 없는 칸):** 세 짝 모두 오른다(+4.3, +1.0, +3.4, 평균 +2.9). 각각은 표준오차(약 3.9) 안이지만 방향이 같다. 컷오프가 없는 칸이라 다시 쓰기가 일어나지 않는다. 학습이 정정을 덜 반영하게 만들었을 가능성이 있어, 세 번째 seed와 cad++ 대조에서 다시 본다. 논문에는 비용으로 적는다.
 - **계산량 대조군 `cad++`:** view-cut-bal은 학습 단위 2,400개(300 step), cad+는 1,600개(200 step)다. cad++는 cad+에 쌍 2,400개를 줘 단위와 step을 맞춘다.
 
+## 3.7 프롬프트만 쓰는 비교 (12/15 구현, 연구실 서버의 API 모델과 HPC 학습 모델 공통)
+
+| mode | 범위 | 답 입력 | 가르는 것 |
+|---|---|---|---|
+| answer | 없음 | 원래 사례 | 기준 |
+| recall | 없음 | 원래 사례 + "Stance(컷오프 재진술), Overview(그 시점에 쓸 수 있는 기록) 한 줄씩 쓰고 답" | Asai et al.(EMNLP 2026) SR→QR식 프롬프트 기준선 |
+| view | 모델 | 그 시점 사례로 다시 씀(컷오프 줄 유지) | 우리 방법(학습 없이) |
+| view-oracle | 정답 | 같음 | 상한 |
+| view-list | 모델(view와 같은 응답) | 원래 사례 + "컷오프 뒤 기록: E3, C1 (쓰지 말 것)" | 목록을 아는 것 대 프로그램이 입력을 바꾸는 것 |
+| view-list-oracle | 정답 | 같음 | 위와 같음, 범위 오류 없이 |
+
+- view-list는 같은 폴더 구조에서 view의 `scopes.jsonl`을 복사해 쓴다(run.sh가 처리). 그래서 두 조건의 범위 목록이 같고, 차이는 쓰는 방식뿐이다.
+- 기대: view-list < view이면 "목록을 알려 주는 것만으로는 누출이 남고, 입력을 바꿔야 한다"는 주장이 선다. 같으면 주장을 "범위를 명시하는 것"으로 좁힌다.
+- 코드: `src/sook/lm/evaluate.py` (`RECALL`, `list_note`, `VIEW_MODES`), `experiments/lm/run.sh` api 단계의 `API_MODES`.
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -270,3 +285,31 @@ STAGES="train eval report" SEEDS="777 911" CONDS="cad++" SFT0=no sh experiments/
 STAGES="train eval report" SEEDS=123 CONDS="cad+ view-cut-bal" SFT0=no sh experiments/lm/run.sh
 ```
 - 순서: Llama 짝 완성(약 1.5시간) → Qwen cad++ 두 seed(약 4–5시간) → Qwen seed 123(약 6시간). 합쳐 약 12시간(추정).
+
+### 4.6 연구실 서버 실험 (12/15 제안, 순서대로)
+공통: `cd ~/sumin/sook && git pull`, 셸에서만 `export OPENROUTER_API_KEY=...`, 앞에 `PY_EVAL=$(command -v python3) WANDB_MODE=disabled OPENROUTER_WORKERS=4`를 붙인다. 키의 일일 한도($10, 12/14에 걸림)를 먼저 올린다.
+
+| # | 실험 | 모델 | 들어갈 곳 |
+|---|---|---|---|
+| L1 | 학습 안 한 API 모델, 12 split + 외부 진단 | 3–4개(계열별 1개, reasoning 끔) | 본문: 누출이 학습 모델만의 현상인가 |
+| L2 | 프롬프트 비교 5종(3.7), f-test + v2-test_iid | L1 중 2개(닫힌 1, 열린 1) | 본문: 방법 절 ablation |
+| L3 | reasoning 켬 대 끔, f-test answer·view-oracle | reasoning을 끌 수 있는 모델 1개 | 부록: thinking이 누출을 없애는가 |
+| L4 | SOOK-Case v2 재추출 140행 | Gemini Pro급 1개 | 부록 파일럿 확대 여부 |
+
+```sh
+python3 scripts/api_cost.py --find gpt claude deepseek qwen llama gemini        # id·가격·reasoning 확인
+python3 scripts/api_cost.py --model <id> ... --out-tokens 150                    # L1 비용 추정
+# L1 (reasoning을 끌 수 있는 모델)
+STAGES=api API_MODELS="<id> <id>" API_EXTRA='{"reasoning": {"enabled": false}}' sh experiments/lm/run.sh
+# L1 (reasoning을 끌 수 없는 모델: 가장 낮은 effort로 따로)
+STAGES=api API_MODELS="<id>" API_TAG=low API_EXTRA='{"reasoning": {"effort": "low"}}' API_MAX_NEW_TOKENS=4096 sh experiments/lm/run.sh
+# L2
+STAGES=api API_MAIN=no API_MODELS="<id> <id>" API_EXTRA='{"reasoning": {"enabled": false}}' \
+    API_MODES="recall view view-oracle view-list view-list-oracle" sh experiments/lm/run.sh
+# L3
+STAGES=api API_MAIN=no API_MODELS="<id>" API_TAG=reasoning API_EXTRA='{"reasoning": {"enabled": true}}' \
+    API_MAX_NEW_TOKENS=8192 API_MODES="answer view-oracle" API_MODE_SPLITS=f-test sh experiments/lm/run.sh
+```
+- 결과는 `experiments/runs/api-lm/<모델>[-tag][-mode]/`에 쌓인다. 집계 파일만 HPC로 옮겨 `report`에 넣는다(docs/40 7.3).
+- 2026-12 OpenRouter 목록(일부만 읽음): 최상위 모델 다수가 reasoning 필수다. 그래서 "reasoning 끔"은 끌 수 있는 모델에서만 지키고, 필수인 모델은 effort low로 따로 표시한다.
+- HPC에서도 같은 비교를 학습 모델에 돌린다(cad+, view-cut-bal에 `--mode view-list` 등). 그래야 ablation 표가 학습 전후로 이어진다.

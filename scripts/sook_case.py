@@ -122,18 +122,52 @@ JSON 하나만 답한다:
 {text}"""
 
 
+# v2 (12/15, after the review of 140 v1 rows): v1 asked to turn a period into its last day, so the model wrote
+# dates the judgment does not state, and it picked one anchor where the article applies per period or per
+# transaction. v2 keeps only stated dates, abstains on those cases, and asks whether the court applied the
+# article itself (not cited for comparison, history, or rejected).
+PROMPT_V2 = """다음은 한국 법원 판결문이다. 법령 판본 표시는 지웠다.
+대상 조문: {article}
+
+1. 이 조문을 이 사건에 적용할 때 어느 시점의 법령을 적용할지와 관련될 수 있는 사건(행위, 계약, 신고, 납세의무 성립, 과세기간, 처분, 재해 발생, 신청, 인가 등)을 모두 적어라. 사건마다 판결문 문장을 그대로 옮겨 인용한다.
+   - 판결문에 연·월·일이 모두 적힌 날짜만 date에 "YYYY-MM-DD"로 쓴다. "같은 해 12. 26."처럼 연도가 앞 문장에 있는 경우도 된다.
+   - 연도, 월, 과세기간, 사업연도만 나오면 date는 null로 두고 period에 판결문 표현을 그대로 옮긴다. 기간의 마지막 날 등으로 날짜를 환산하거나 지어내지 않는다.
+2. 이 조문을 법원이 이 사건에 직접 적용했는지 판단하라. 비교, 연혁 설명, 참조로만 인용했거나, 적용을 배척했거나, 개정된 뒤의 문언을 적용했다면 article_applied를 false로 둔다.
+3. 적용할 판본을 정하는 기준 사건 하나를 고르고 근거를 한 문장으로 적어라. 판결문에 근거 문장이 있으면 그대로 옮긴다. 다음이면 anchor를 null로 두고 anchor_reason에 이유를 쓴다.
+   - 이 조문의 적용이 여러 과세기간, 거래, 지급마다 따로 정해져 기준 사건이 하나가 아니다("여러 기간").
+   - 기준 사건의 날짜가 판결문에 연·월·일로 나오지 않는다("날짜 없음").
+
+JSON 하나만 답한다:
+{{"article_applied": true 또는 false, "events": [{{"date": "YYYY-MM-DD" 또는 null, "period": "판결문 표현" 또는 null, "event": "짧은 설명", "quote": "판결문 그대로"}}], "anchor": 사건 번호(0부터) 또는 null, "anchor_reason": "한 문장", "anchor_quote": "판결문 그대로" 또는 null}}
+
+판결문:
+{text}"""
+PROMPTS = {"v1": PROMPT, "v2": PROMPT_V2}
+
+
+def picked_ids(path):
+    """Ids with pick=1 in a review sheet."""
+    with Path(path).open(encoding="utf-8-sig") as f:
+        return {r["id"] for r in csv.DictReader(f) if r.get("pick", "").strip()}
+
+
 def extract(args):
     from sook.llm import Generator
     from sook.lm.evaluate import cached
     rows = read(DATA / "sample.jsonl")
-    items = [(r["id"], PROMPT.format(article=article_name(r), text=mask(body(r["judgment"])))) for r in rows]
+    if args.only_picked:
+        keep = picked_ids(args.only_picked)
+        rows = [r for r in rows if r["id"] in keep]
+        print(f"{len(rows)} rows with pick=1 in {args.only_picked}")
+    prompt = PROMPTS[args.prompt]
+    items = [(r["id"], prompt.format(article=article_name(r), text=mask(body(r["judgment"])))) for r in rows]
     extra = json.loads(args.api_extra) if args.api_extra else {}
     state = {}
 
     def get_generate():
         state["g"] = state.get("g") or Generator(args.model, backend="openrouter", api_extra=extra)
         return state["g"]
-    store = extraction_file(args.model)
+    store = extraction_file(args.model, args.prompt)
     if store.exists():  # replies that do not parse (cut off, refused) are asked again; the rest are reused
         kept = [r for r in read(store) if parse(r["reply"]) is not None]
         dropped = sum(1 for _ in store.open(encoding="utf-8")) - len(kept)
@@ -142,11 +176,19 @@ def extract(args):
             print(f"{len(kept)} saved replies reused; {dropped} that did not parse will be asked again")
     replies = cached(store, items, f"sook-case|{args.model}|{extra}", get_generate, args.max_tokens, "extract")
     print(f"{len(replies)} replies in {store}; usage {state['g'].usage if 'g' in state else 'all cached'}")
-    print(f"next: python3 scripts/sook_case.py check --model {args.model}")
+    print(f"next: python3 scripts/sook_case.py check --model {args.model} --prompt {args.prompt}")
 
 
-def extraction_file(model):
-    return DATA / f"extract-{model.replace('/', '_')}.jsonl"
+def extraction_file(model, prompt="v1"):
+    return DATA / f"extract-{model.replace('/', '_')}{'' if prompt == 'v1' else '-' + prompt}.jsonl"
+
+
+def review_file(args):
+    """v1 keeps review.csv; another prompt or model gets its own sheet, so a new run never touches review.csv."""
+    if args.prompt == "v1" and not getattr(args, "extractions", None):
+        return DATA / "review.csv"
+    name = args.model.replace("/", "_") if args.model else Path(args.extractions).stem
+    return DATA / f"review-{name}-{args.prompt}.csv"
 
 
 # --------------------------------------------------------------------------- check
@@ -198,22 +240,25 @@ def possibly_in_force(versions, day):
     return out
 
 
-def date_ok(date, quote):
+def date_ok(date, quote, derived=True):
     """The date occurs in the quote in full, or as month and day with its year elsewhere in the quote
-    ("같은 해 12. 26."), or as the year of a period the model resolved to its last day (derived)."""
+    ("같은 해 12. 26."), or (derived, v1 only) as the year of a period the model resolved to its last day."""
     if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         return False
     if date in dates_in(quote):
         return True
     y, m, d = date.split("-")
     month_day = {f"{int(a):02d}-{int(b):02d}" for a, b in re.findall(r"(\d{1,2})\s*[.월]\s*(\d{1,2})\s*[.일]", quote)}
-    return f"{m}-{d}" in month_day or (m, d) in {("06", "30"), ("12", "31"), ("03", "31"), ("09", "30")} and y in quote
+    if f"{m}-{d}" in month_day:
+        return True
+    return derived and (m, d) in {("06", "30"), ("12", "31"), ("03", "31"), ("09", "30")} and y in quote
 
 
-def check_row(row, obj, text, versions=None):
+def check_row(row, obj, text, versions=None, prompt="v1"):
     """Automatic checks of one extraction against the masked judgment and the article's history.
 
-    status: unparsed | no_anchor | anchor_not_in_text | consistent (the applied version is in force on the
+    status: unparsed | not_applied (v2: the court did not apply this article itself) | no_anchor |
+    anchor_not_in_text | consistent (the applied version is in force on the
     anchor date) | consistent_uncertain (it may be: the switch date is a range) | equivalent (another version
     is in force, but the cited paragraph reads the same as in the applied version: courts cite the last
     text before the amendment) | inconsistent."""
@@ -222,10 +267,20 @@ def check_row(row, obj, text, versions=None):
     if obj is None:
         return {**out, "status": "unparsed"}
     events = [e for e in obj["events"] if isinstance(e, dict)]
-    bad = [i for i, e in enumerate(events) if squash(e.get("quote")) not in plain or not date_ok(e.get("date"), e.get("quote") or "")]
+    v1 = prompt == "v1"
+
+    def bad_event(e):  # v2: an undated event (a period quoted as such) is fine, a made-up date is not
+        if squash(e.get("quote")) not in plain:
+            return True
+        if e.get("date") is None and not v1:
+            return False
+        return not date_ok(e.get("date"), e.get("quote") or "", derived=v1)
+    bad = [i for i, e in enumerate(events) if bad_event(e)]
     out.update(events=len(events), bad_events=bad)
+    if not v1 and obj.get("article_applied") is False:
+        return {**out, "status": "not_applied"}
     a = obj.get("anchor")
-    if not isinstance(a, int) or not 0 <= a < len(events):
+    if not isinstance(a, int) or not 0 <= a < len(events) or (not v1 and events[a].get("date") is None):
         return {**out, "status": "no_anchor"}
     day = events[a].get("date")
     if a in bad:
@@ -248,7 +303,7 @@ def check_row(row, obj, text, versions=None):
 
 def check(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
-    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model, args.prompt))}
     timelines = load_timelines({r["article_key"] for r in rows.values()})
     results, sheet = Counter(), []
     for i, row in rows.items():
@@ -256,7 +311,7 @@ def check(args):
             continue
         text = mask(body(row["judgment"]))
         obj = parse(replies[i])
-        res = check_row(row, obj, text, timelines[row["article_key"]])
+        res = check_row(row, obj, text, timelines[row["article_key"]], args.prompt)
         results[res["status"]] += 1
         events = obj["events"] if obj else []
         a = obj.get("anchor") if obj else None
@@ -269,20 +324,25 @@ def check(args):
             "applied_version": row["applied"].split("@")[-1], "cited_paragraph": res.get("paragraph") or "",
             "anchor_date": anchor.get("date", ""), "anchor_event": anchor.get("event", ""), "anchor_quote": anchor.get("quote", ""),
             "anchor_reason": (obj or {}).get("anchor_reason", ""),
-            "events": " | ".join(f"{e.get('date')} {e.get('event')}" for e in events if isinstance(e, dict)),
+            "events": " | ".join(f"{e.get('date') or e.get('period') or '?'} {e.get('event')}" for e in events
+                                 if isinstance(e, dict)),
             "events_ok": "", "anchor_ok": "", "why_differs": "", "note": ""})
     order = {"inconsistent": 0, "equivalent": 1, "consistent_uncertain": 2, "consistent": 3}
-    picked = pick_rows(sheet, PICK)
+    # a run on the picked rows only (extract --only-picked) reviews all of them
+    picked = {s["id"] for s in sheet} if len(sheet) <= sum(PICK.values()) else pick_rows(sheet, PICK)
     for s in sheet:
         s["pick"] = "1" if s["id"] in picked else ""
     sheet = [{k: s[k] for k in ("id", "status", "pick")} | s for s in sheet]
     sheet.sort(key=lambda s: (order.get(s["status"], 2), not s["pick"], draw(s["id"])))
-    carried = carry_review(sheet)
-    with (DATA / "review.csv").open("w", encoding="utf-8-sig", newline="") as out:
+    path = review_file(args)
+    carried = carry_review(sheet, path)
+    if args.prev:
+        add_previous(sheet, args.prev)
+    with path.open("w", encoding="utf-8-sig", newline="") as out:
         w = csv.DictWriter(out, fieldnames=list(sheet[0]))
         w.writeheader()
         w.writerows(sheet)
-    print(json.dumps(dict(results), ensure_ascii=False), f"-> {DATA / 'review.csv'}"
+    print(json.dumps(dict(results), ensure_ascii=False), f"-> {path}"
           + (f" ({carried} rows keep their earlier review)" if carried else ""))
     print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
           f"({', '.join(WHY)}); equivalent rows: confirm the cited paragraph")
@@ -346,15 +406,28 @@ def rule_agreement(verdicts):
 REVIEW = ("events_ok", "anchor_ok", "why_differs", "note")
 
 
-def carry_review(sheet):
-    """Copy the person's columns from an existing review.csv into the new sheet (same id and anchor date), so
-    re-running check never erases a review; an earlier review.csv is kept as review.prev.csv."""
-    path = DATA / "review.csv"
+PREV = ("status", "anchor_date", "events_ok", "anchor_ok", "why_differs", "note")
+
+
+def add_previous(sheet, path):
+    """Columns prev_* with another sheet's status, anchor date and review of the same row (e.g. the v1 review
+    next to a v2 extraction), for reference only: the new row is reviewed on its own."""
+    with Path(path).open(encoding="utf-8-sig") as f:
+        old = {r["id"]: r for r in csv.DictReader(f)}
+    for row in sheet:
+        prev = old.get(row["id"], {})
+        row.update({f"prev_{k}": prev.get(k, "") for k in PREV})
+
+
+def carry_review(sheet, path=None):
+    """Copy the person's columns from the existing sheet at `path` into the new sheet (same id and anchor date),
+    so re-running check never erases a review; the earlier sheet is kept as <name>.prev.csv."""
+    path = path or DATA / "review.csv"
     if not path.exists():
         return 0
     with path.open(encoding="utf-8-sig") as f:
         old = {r["id"]: r for r in csv.DictReader(f)}
-    path.replace(DATA / "review.prev.csv")
+    path.replace(path.with_suffix(".prev.csv"))
     n = 0
     for row in sheet:
         prev = old.get(row["id"])
@@ -388,9 +461,9 @@ def history(versions, until):
 
 def items(args):
     rows = {r["id"]: r for r in read(DATA / "sample.jsonl")}
-    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model))}
+    replies = {r["id"]: r["reply"] for r in read(args.extractions or extraction_file(args.model, args.prompt))}
     timelines = load_timelines({r["article_key"] for r in rows.values()})
-    with Path(args.review).open(encoding="utf-8-sig") as f:
+    with Path(args.review or review_file(args)).open(encoding="utf-8-sig") as f:
         verdicts = {r["id"]: r for r in csv.DictReader(f)}
     out, agree, dropped = [], Counter(), Counter()
     for i, v in verdicts.items():
@@ -401,7 +474,7 @@ def items(args):
             continue
         row, obj = rows[i], parse(replies[i])
         table = history(timelines[row["article_key"]], row["date"])
-        res = check_row(row, obj, mask(body(row["judgment"])), timelines[row["article_key"]])
+        res = check_row(row, obj, mask(body(row["judgment"])), timelines[row["article_key"]], args.prompt)
         ok = {row["applied"]} | (set(res.get("in_force", [])) if res["status"] in ("equivalent", "consistent_uncertain") else set())
         gold = [k for k, _id, *_ in table if _id in ok]  # the court's version and any that reads the same then
         events = [e for e in obj["events"] if isinstance(e, dict)]
@@ -411,7 +484,7 @@ def items(args):
                     "gold": gold, "rule_agrees": v["status"] in ("consistent", "consistent_uncertain", "equivalent"),
                     "status": v["status"], "why_differs": v["why_differs"],
                     "recent": row["date"] >= "2024"})
-    write(DATA / "items.jsonl", out)
+    write(DATA / ("items.jsonl" if args.prompt == "v1" else f"items-{args.prompt}.jsonl"), out)
     n = len(out)
     print(f"{n} confirmed items; the version in force on the anchor date is the court's in "
           f"{agree['consistent']} ({100 * agree['consistent'] / max(1, n):.1f}%; not weighted); "
@@ -438,13 +511,18 @@ def main(argv=None):
     e.add_argument("--api-extra", default='{"temperature": 0}')
     e.add_argument("--max-tokens", type=int, default=8192,
                    help="reasoning models spend part of this before the JSON; 2048 cut half the replies off (12/14)")
+    e.add_argument("--prompt", choices=sorted(PROMPTS), default="v1")
+    e.add_argument("--only-picked", type=Path, help="extract only the rows with pick=1 in this review sheet")
     for name in ("check", "items"):
         c = sub.add_parser(name)
         g = c.add_mutually_exclusive_group(required=True)
         g.add_argument("--model", help="the OpenRouter id given to extract")
         g.add_argument("--extractions", type=Path, help="an extraction file")
-        if name == "items":
-            c.add_argument("--review", type=Path, default=DATA / "review.csv")
+        c.add_argument("--prompt", choices=sorted(PROMPTS), default="v1")
+        if name == "check":
+            c.add_argument("--prev", type=Path, help="another review sheet whose verdicts are shown as prev_* columns")
+        else:
+            c.add_argument("--review", type=Path, help="default: review.csv for v1, review-<model>-<prompt>.csv else")
     args = ap.parse_args(argv)
     {"sample": sample, "extract": extract, "check": check, "items": items}[args.cmd](args)
 

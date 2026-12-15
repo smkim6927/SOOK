@@ -117,5 +117,55 @@ class ReviewSampleTests(unittest.TestCase):
         self.assertAlmostEqual(compatible, (260 + 20) / (260 + 30))
 
 
+class PromptV2Tests(unittest.TestCase):
+    row = {"applied_from": "2015-01-01", "applied_until": "2016-01-01"}
+    text = "원고는 2015. 3. 2. 취득세를 신고하였다. 2015 사업연도 법인세가 문제된다."
+
+    def test_no_derived_dates(self):
+        self.assertTrue(S.date_ok("2011-06-30", "2011년 제1기 부가가치세"))  # v1 accepted a period's last day
+        self.assertFalse(S.date_ok("2011-06-30", "2011년 제1기 부가가치세", derived=False))
+        self.assertTrue(S.date_ok("1995-12-26", "같은 해 12. 26. 무렵", derived=False))
+        derived = {"events": [{"date": "2015-12-31", "quote": "2015 사업연도 법인세가 문제된다."}], "anchor": 0}
+        self.assertEqual(S.check_row(self.row, derived, self.text)["status"], "consistent")
+        self.assertEqual(S.check_row(self.row, derived, self.text, prompt="v2")["status"], "anchor_not_in_text")
+
+    def test_undated_events_abstain_and_not_applied(self):
+        ev = [{"date": "2015-03-02", "quote": "원고는 2015. 3. 2. 취득세를 신고하였다."},
+              {"date": None, "period": "2015 사업연도", "quote": "2015 사업연도 법인세가 문제된다."}]
+        res = S.check_row(self.row, {"article_applied": True, "events": ev, "anchor": 0}, self.text, prompt="v2")
+        self.assertEqual((res["status"], res["bad_events"]), ("consistent", []))  # the period event is fine
+        on_period = {"article_applied": True, "events": ev, "anchor": 1}
+        self.assertEqual(S.check_row(self.row, on_period, self.text, prompt="v2")["status"], "no_anchor")
+        abstain = {"article_applied": True, "events": ev, "anchor": None, "anchor_reason": "여러 기간"}
+        self.assertEqual(S.check_row(self.row, abstain, self.text, prompt="v2")["status"], "no_anchor")
+        other = {"article_applied": False, "events": ev, "anchor": 0}
+        self.assertEqual(S.check_row(self.row, other, self.text, prompt="v2")["status"], "not_applied")
+
+    def test_sheets_and_previous_columns(self):
+        import argparse
+        import csv
+        import tempfile
+        from pathlib import Path
+        a = argparse.Namespace(model="google/x-pro", extractions=None, prompt="v2")
+        self.assertEqual(S.review_file(a).name, "review-google_x-pro-v2.csv")
+        self.assertEqual(S.review_file(argparse.Namespace(model="g/y", extractions=None, prompt="v1")).name, "review.csv")
+        self.assertEqual(S.extraction_file("g/y", "v2").name, "extract-g_y-v2.jsonl")
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "review.csv"
+            with old.open("w", encoding="utf-8-sig", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=["id", "pick", "status", "anchor_date", "events_ok", "anchor_ok",
+                                                  "why_differs", "note"])
+                w.writeheader()
+                w.writerow({"id": "a", "pick": "1", "status": "consistent", "anchor_date": "2015-12-31",
+                            "events_ok": "N", "anchor_ok": "Y", "why_differs": "", "note": "말일 환산"})
+                w.writerow({"id": "b", "pick": "", "status": "no_anchor", "anchor_date": "", "events_ok": "",
+                            "anchor_ok": "", "why_differs": "", "note": ""})
+            self.assertEqual(S.picked_ids(old), {"a"})
+            sheet = [{"id": "a"}, {"id": "c"}]
+            S.add_previous(sheet, old)
+            self.assertEqual((sheet[0]["prev_events_ok"], sheet[0]["prev_note"]), ("N", "말일 환산"))
+            self.assertEqual(sheet[1]["prev_status"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

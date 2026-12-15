@@ -28,6 +28,10 @@
 #   goldnll    gold-answer NLL of every finished adapter on the same dev examples (likelihood displacement,
 #              docs/38 H12) -> $lm/goldnll-dev.json
 #   api        untrained API models (OpenRouter) on the same lm splits and diagnostics: API_MODELS="<id> ...",
+#              API_MODES="recall view view-oracle view-list view-list-oracle" (view before view-list, which reuses
+#              its scope replies) adds prompt-only comparisons on
+#              API_MODE_SPLITS (default f-test v2-test_iid); API_MAIN=no skips the 12 splits and diagnostics;
+#              API_TAG names a variant (e.g. reasoning on) and API_MAX_NEW_TOKENS raises the output budget;
 #              API_EXTRA (JSON merged into each request), key from OPENROUTER_API_KEY in the environment;
 #              check prices first: python scripts/api_cost.py --model <id> ...
 #   report     experiments/lm/results-<model>.md
@@ -168,12 +172,30 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
         "$PY_EVAL" scripts/fetch_external.py --datasets exante beliefr alter
         for m in $API_MODELS; do
-            name=$(echo "$m" | tr '/:' '__')
-            "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
-                --output "$runs/api-lm/$name" --tau $TAUS
-            "$PY_EVAL" -m evaluation.diagnose --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
-                --output "$runs/api-diag/$name" \
-                --conditions exante:qa beliefr:direct alter:hints alter:explicit alter:shuffled
+            name=$(echo "$m" | tr '/:' '__')${API_TAG:+-$API_TAG}
+            if [ "${API_MAIN:-yes}" = yes ]; then
+                "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
+                    ${API_MAX_NEW_TOKENS:+--max-new-tokens $API_MAX_NEW_TOKENS} --output "$runs/api-lm/$name" --tau $TAUS
+                "$PY_EVAL" -m evaluation.diagnose --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
+                    --output "$runs/api-diag/$name" \
+                    --conditions exante:qa beliefr:direct alter:hints alter:explicit alter:shuffled
+            fi
+            # prompt-only comparisons on the split pair that shows the leak (docs/44 3.7): recall (Asai-style),
+            # view and view-oracle (scope-then-answer, cutoff line kept), view-list(-oracle) (list, no rewrite)
+            for mode in ${API_MODES:-}; do
+                case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
+                if [ "$mode" = view-list ]; then  # the same scope replies as view: the list is used, not rewritten
+                    for f in "$runs/api-lm/$name-view"/*/scopes.jsonl; do
+                        [ -f "$f" ] || continue
+                        to="$runs/api-lm/$name-view-list/$(basename "$(dirname "$f")")"
+                        mkdir -p "$to"
+                        [ -f "$to/scopes.jsonl" ] || cp "$f" "$to/"
+                    done
+                fi
+                "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
+                    ${API_MAX_NEW_TOKENS:+--max-new-tokens $API_MAX_NEW_TOKENS} --mode "$mode" $keep \
+                    --splits ${API_MODE_SPLITS:-f-test v2-test_iid} --output "$runs/api-lm/$name-$mode"
+            done
         done
         ;;
     report)

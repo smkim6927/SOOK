@@ -127,16 +127,34 @@ def repair_pass(examples, drafts, draft_out, flags, fetch):
 
 
 CONF_MODES = ("confidence", "repair", "selective")
+RECALL_TOKENS = 160  # room for the Stance and Overview lines before the JSON
+
+
+VIEW_MODES = ("view", "view-oracle", "view-list", "view-list-oracle")
+MODEL_SCOPE = ("view", "view-list")  # the model lists the late records; the -oracle modes use the true list
+
+# Prompt-only baseline after Asai et al. (EMNLP 2026), Self-Recall then Question-Recall, in one generation:
+# restate the cutoff, then name what is known at it, then answer. Applied to every case, cutoff or not.
+RECALL = ("\n\nBefore the JSON, write two lines. Stance: one sentence restating the query's cutoff and what it "
+          "means for the records (if the query gives no cutoff, say so). Overview: one sentence naming the records "
+          "the query may use at that cutoff. Then give the JSON object.")
+
+
+def list_note(late):
+    """`view-list` ablation: the scope list stated under the original case, nothing rewritten."""
+    names = ", ".join(late) if late else "none"
+    return f"\n\nRecords logged or issued after the query's cutoff (do not use them): {names}."
 
 
 def view_prompts(args, split, examples, folder, tag, get_generate, mode):
-    """Answer prompts on the cases as known at their cutoff (docs/44) and the scope step's scores. `view`:
-    the model lists the excluded records first (cached in scopes.jsonl); `view-oracle`: the true list."""
+    """Answer prompts and the scope step's scores (docs/44). `view`: the case as known at its cutoff, from the
+    model's own list of late records (cached in scopes.jsonl); `view-oracle`: from the true list. `view-list`
+    and `view-list-oracle`: the same lists stated under the original case, which is not rewritten."""
     from sook.lm import view as V
     inputs = V.load_inputs(split, args.v2, args.factorial)
     cut = [e for e in examples if V.cutoff(inputs[e["id"]]) is not None]
     gold = {e["id"]: V.late_records(inputs[e["id"]]) for e in cut}
-    if mode == "view":
+    if mode in MODEL_SCOPE:
         replies = cached(folder / "scopes.jsonl", [(e["id"], V.scope_prompt(inputs[e["id"]])) for e in cut], tag,
                          get_generate, args.max_new_tokens, f"{split} scope")
         late = {i: V.parse_scope(t) for i, t in replies.items()}
@@ -145,11 +163,14 @@ def view_prompts(args, split, examples, folder, tag, get_generate, mode):
     prompts, fallback = {e["id"]: e["prompt"] for e in examples}, 0
     keep = keep_cutoff(args)
     for e in cut:
+        if mode.startswith("view-list"):
+            prompts[e["id"]] = e["prompt"] + list_note(late[e["id"]] or [])
+            continue
         p = V.view_prompt(inputs[e["id"]], late[e["id"]] or [], keep_cutoff=keep)
         fallback += p is None
         prompts[e["id"]] = p or e["prompt"]
     stats = V.scope_score([(late[i], gold[i]) for i in gold])
-    return prompts, {**stats, "fallback": fallback, "keep_cutoff": keep}
+    return prompts, {**stats, "fallback": fallback, "keep_cutoff": None if mode.startswith("view-list") else keep}
 
 
 def keep_cutoff(args):
@@ -199,6 +220,7 @@ def run(args, generate=None):
     tag = args.tag or cache_tag(args)
     summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "tag": tag, "mode": mode,
                "keep_cutoff": keep_cutoff(args) if mode in ("view", "view-oracle") else None,
+               "max_new_tokens": args.max_new_tokens + (RECALL_TOKENS if mode == "recall" else 0),
                "tau": taus,
                "splits": {}}
     state = {"generate": generate}
@@ -220,10 +242,12 @@ def run(args, generate=None):
         folder = args.output / split
         folder.mkdir(parents=True, exist_ok=True)
         prompts, extra = {e["id"]: e["prompt"] for e in examples}, {}
-        if mode in ("view", "view-oracle"):
+        if mode in VIEW_MODES:
             prompts, extra["scope"] = view_prompts(args, split, examples, folder, tag, get_generate, mode)
+        elif mode == "recall":
+            prompts = {i: p + RECALL for i, p in prompts.items()}
         replies = cached(folder / "replies.jsonl", [(e["id"], prompts[e["id"]]) for e in examples], tag, get_generate,
-                         args.max_new_tokens, split)
+                         args.max_new_tokens + (RECALL_TOKENS if mode == "recall" else 0), split)
         drafts = {i: last_json(t) for i, t in replies.items()}
         final, flags = drafts, {}
         conf = {}
@@ -373,7 +397,7 @@ def parse(argv=None):
     p.add_argument("--max-new-tokens", type=int, default=512)
     p.add_argument("--limit", type=int, help="first N families per split")
     p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"))
-    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "view", "view-oracle"),
+    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "recall") + VIEW_MODES,
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--keep-cutoff", action=argparse.BooleanOptionalAction, default=None,
@@ -397,7 +421,7 @@ def report_view(runs):
         if not path.exists():
             continue
         done = json.loads(path.read_text())
-        if done.get("mode") not in ("view", "view-oracle"):
+        if done.get("mode") not in VIEW_MODES:
             continue
         sc = [v["scope"] for v in done["splits"].values() if v.get("scope", {}).get("cases")]
         n = sum(x["cases"] for x in sc)
