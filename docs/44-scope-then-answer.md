@@ -123,6 +123,41 @@ f OOD 평균은 depth 8.7, ops 20.7, roles 49.8, time 45.7, arity 41.8의 평균
 - **수정 `view-cut-bal`:** view-cut과 같은 쌍과 같은 순서에(같은 난수 흐름), 컷오프가 있는 v2 학습 세계 400개마다 범위만 묻는 행을 두 번 더한다(800행, 무게는 view_loss의 범위 행과 같은 1/2). 바뀌는 것은 이 행뿐이다. 학습 단위가 1,600에서 2,400으로 는다.
 - **공정성:** 이 수정은 v2 test의 범위 정확도를 보고 정했다. 그래서 채택 여부는 dev로 먼저 판단한다. 채택 기준(사전에 적음): dev v2 범위 정확 일치가 view-cut보다 10점 넘게 오르고, f-test joint가 view-cut(47.7)보다 1점 넘게 떨어지지 않는다. 그러면 view-cut-bal을 최종 방법으로 하고 seed 911·Llama에 쓴다. 아니면 view-cut을 유지하고 H15 기각을 v2 범위의 한계로 적는다.
 
+## 3.5 view-cut-bal 채택 (12/15)과 Llama 기준선
+
+**채택 판정 (3.4에 미리 적은 기준):** dev v2 범위 정확 일치 42.0 → 63.0(+21, 기준 +10 초과), f-test joint 47.7 → 47.3(−0.4, 기준 −1 이내). 둘 다 맞으므로 **view-cut-bal을 최종 방법으로 한다.**
+
+| Qwen3-8B s777 | f IID | f OOD | v2 IID | v2 OOD | E_C00 | E_C01 | E_C10 이전 | E_C11 이전 | E_C10 이후 | E_C11 이후 | 누출 | 적용 비용 | 수정 비용 | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| cad+ | 44.6 | 31.7 | 55.0 | 33.0 | 61.3 | 64.0 | 36.0 | 66.7 | 30.7 | 59.3 | 28.7 | 30.7 | 2.7 | 27.0 |
+| view-cut | 47.7 | 33.3 | 54.7 | 31.3 | 63.3 | 63.3 | 38.0 | 50.7 | 38.0 | 38.7 | 0.7 | 12.7 | 0.0 | 6.7 |
+| **view-cut-bal** | **47.3** | **33.6** | **55.3** | 30.9 | 61.7 | 68.3 | 38.7 | 51.3 | 35.3 | 36.0 | 0.7 | 12.7 | 6.7 | 0.0 |
+
+| 범위 정확 일치 | dev v2 | dev f | v2-test_iid | v2 OOD roles·time | f-test | f OOD | IID pooled | OOD pooled |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| view-cut | 42.0 | 96.0 | 63.0 | 52.0, 62.0 | 98.8 | 94.0–99.0 | 93.7 | 94.3 |
+| view-cut-bal | 63.0 | 97.7 | 72.0 | 78.0, 76.0 | 97.7 | 95.3–99.3 | 94.0 | 96.1 |
+
+- **H15:** 여전히 기각(IID pooled 94.0 < 95). v2 범위가 63–72%로 남는다. 여기서 더 고치면 test에 맞추는 셈이라 멈춘다. 논문에는 v2 범위 정확도(72–78%)를 한계로 적는다. dev v2에서 under-cut은 52 → 24로 줄고 over-cut은 17 → 20이다.
+- **H17:** 통과(v2 IID 55.3, cad+ 55.0).
+- **좋아진 점:** C10 이후 오류가 38.0 → 35.3으로 정답 범위를 준 상한(35.3)과 같아지고, I가 0.0이 됐다.
+- **지켜볼 점 (seed 911에서 확인):**
+  - E_C01 68.3(view-cut 63.3, cad+ 64.0). C00·C01 칸은 300건이라 짝짓지 않은 차이의 표준오차가 약 3.9점이다.
+  - v2 OOD 30.9(cad+ 33.0). v2 OOD 다섯 split 중 ops·depth·arity에는 컷오프가 없어 프롬프트가 cad+와 같다. 차이는 학습이 바꾼 것이다.
+
+**Llama-3.1-8B-Instruct s777 기준선 (`results-Llama-3.1-8B-Instruct.md`):**
+
+| | v2 IID | v2 OOD | f IID | f OOD | TCC | 누출 효과 (f IID) | leaked (f) | I |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| base | 1.3 | 0.2 | 0.0 | 0.0 | 0.0 | 0.0 | 0.2 | 0.0 |
+| cad-r17 | 58.5 | 34.0 | 41.3 | 28.8 | 22.7 | 31.3 | 40.7 | 26.0 |
+| cad+ | 57.0 | 34.6 | 47.1 | 32.0 | 24.5 | 22.7 | 26.3 | 19.7 |
+| dpo | 50.7 | 31.9 | 42.6 | 27.2 | 20.5 | 30.0 | 41.1 | 21.0 |
+
+- Qwen과 같은 모양이다. cad+가 가장 강한 기준선이고 dpo는 cad+보다 낮다. cad+ 뒤에도 누출 효과가 22.7 남는다.
+- base는 답 형식을 거의 못 맞춘다(joint 0–1%, Qwen base도 0.5–6%). 그래서 base의 2×2 표는 모든 칸 오류가 98–100%라 상호작용을 말하는 데 쓰지 않는다. 학습한 모델의 표를 쓴다.
+- base 외부 진단: ExAnte leak 84.2(Qwen 54.6), Belief-R update 27.2 / 36.6 (direct / cot; Qwen 6.3 / 1.3), ALTER GOD explicit 11.7(Qwen 40.2).
+
 ## 4. 실행 (HPC)
 ```sh
 git pull
@@ -170,3 +205,21 @@ python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval/cad+-s777 \
 ```
 - dev 평가는 `eval-dev/`에 둔다. 결과표(`eval/*`)에 섞이지 않는다.
 - Llama의 cad, cad+, dpo는 범위 학습 방식과 무관하므로 먼저 돌린다. seed 911과 Llama의 view 조건은 3.4의 채택 판정 뒤에 돌린다.
+
+### 4.3 view-cut-bal로 seed 911과 Llama (12/15)
+```sh
+git pull
+STAGES="train eval report" SEEDS=911 CONDS="view-cut-bal" SFT0=no sh experiments/lm/run.sh && \
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="train eval" CONDS="view-cut-bal" SFT0=no sh experiments/lm/run.sh && \
+PYTHONPATH=$PWD/src:$PWD ./.venv-bench/bin/python -m sook.lm.evaluate --model meta-llama/Llama-3.1-8B-Instruct \
+    --adapter experiments/runs/lm-Llama-3.1-8B-Instruct/cad+-s777/adapter --mode view-oracle --keep-cutoff \
+    --output experiments/runs/lm-Llama-3.1-8B-Instruct/eval/cad+-s777-oracleview-cut && \
+MODEL=meta-llama/Llama-3.1-8B-Instruct STAGES="train eval report" SEEDS=911 CONDS="cad+" SFT0=no sh experiments/lm/run.sh
+# 끝나면 (CPU)
+python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval/cad+-s911 experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s911
+L=experiments/runs/lm-Llama-3.1-8B-Instruct/eval
+python3 scripts/factorial_cells.py $L/cad+-s777 $L/cad+-s777-oracleview-cut $L/view-cut-bal-s777
+python3 scripts/scope_cells.py experiments/runs/lm-Qwen3-8B/eval/view-cut-bal-s911 $L/view-cut-bal-s777
+```
+- Llama의 seed 911 view-cut-bal은 Llama seed 777의 범위 정확도를 본 뒤 붙인다. cad+-s911은 방법과 무관하므로 먼저 돌린다.
+- 결과 md는 HPC에서 커밋한다(로컬에 추적되지 않은 같은 이름 파일이 있으면 `git pull`이 멈추므로 여기서는 커밋하지 않는다).
