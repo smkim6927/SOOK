@@ -84,5 +84,25 @@ class HistoryCheckTests(unittest.TestCase):
         self.assertFalse(S.date_ok("2011-06-29", "2011년 제1기 부가가치세"))
 
 
+class ReviewSampleTests(unittest.TestCase):
+    def test_pick_is_fixed_and_per_status(self):
+        sheet = [{"id": f"r{i}", "status": "consistent" if i % 3 else "inconsistent"} for i in range(90)]
+        a = S.pick_rows(sheet, {"consistent": 10, "inconsistent": 50})
+        self.assertEqual(a, S.pick_rows(list(reversed(sheet)), {"consistent": 10, "inconsistent": 50}))
+        self.assertEqual(sum(s["status"] == "consistent" for s in sheet if s["id"] in a), 10)
+        self.assertEqual(sum(s["status"] == "inconsistent" for s in sheet if s["id"] in a), 30)  # all of them
+
+    def test_rule_agreement_weights_by_status(self):
+        def rows(status, n, reviewed, ok):
+            return [{"status": status, "events_ok": ("Y" if k < ok else "N") if k < reviewed else "",
+                     "anchor_ok": "Y" if k < reviewed else ""} for k in range(n)]
+        verdicts = (rows("consistent", 200, 10, 10) + rows("consistent_uncertain", 20, 5, 5)
+                    + rows("equivalent", 40, 4, 4) + rows("inconsistent", 100, 10, 5))
+        est, per = S.rule_agreement(verdicts)
+        self.assertEqual(per["inconsistent"], (10, 5, 100))
+        self.assertAlmostEqual(est, 260 / (260 + 50))  # inconsistent: half of its 100 rows are extracted right
+        self.assertIsNone(S.rule_agreement(rows("consistent", 5, 0, 0) + rows("inconsistent", 5, 5, 5))[0])
+
+
 if __name__ == "__main__":
     unittest.main()

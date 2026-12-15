@@ -18,6 +18,7 @@ court (and why the others differ), and model accuracy on the items.
 import argparse
 import csv
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -271,7 +272,11 @@ def check(args):
             "events": " | ".join(f"{e.get('date')} {e.get('event')}" for e in events if isinstance(e, dict)),
             "events_ok": "", "anchor_ok": "", "why_differs": "", "note": ""})
     order = {"inconsistent": 0, "equivalent": 1, "consistent_uncertain": 2, "consistent": 3}
-    sheet.sort(key=lambda s: (order.get(s["status"], 2), s["id"]))
+    picked = pick_rows(sheet, PICK)
+    for s in sheet:
+        s["pick"] = "1" if s["id"] in picked else ""
+    sheet = [{k: s[k] for k in ("id", "status", "pick")} | s for s in sheet]
+    sheet.sort(key=lambda s: (order.get(s["status"], 2), not s["pick"], draw(s["id"])))
     carried = carry_review(sheet)
     with (DATA / "review.csv").open("w", encoding="utf-8-sig", newline="") as out:
         w = csv.DictWriter(out, fieldnames=list(sheet[0]))
@@ -281,6 +286,44 @@ def check(args):
           + (f" ({carried} rows keep their earlier review)" if carried else ""))
     print("review: events_ok and anchor_ok as Y/N; why_differs for inconsistent rows "
           "(transitional, retroactive, lenity, extraction, other); equivalent rows: confirm the cited paragraph")
+    print(f"review the rows with pick=1 first ({len(picked)}: a fixed random sample per status, {PICK}); "
+          "items weights each status by its size, so the rule agreement it reports is not skewed by the sample")
+
+
+# rows to review per status: a fixed random draw, so the rule agreement can be estimated per status and weighted
+PICK = {"consistent": 60, "consistent_uncertain": 20, "equivalent": 20, "inconsistent": 40}
+
+
+def draw(i):
+    return hashlib.sha256(f"sook-case/review/{i}".encode()).hexdigest()
+
+
+def pick_rows(sheet, quota):
+    """Ids of the first quota[status] rows of each status in a fixed random order."""
+    out = set()
+    for status, k in quota.items():
+        out |= {s["id"] for s in sorted((s for s in sheet if s["status"] == status), key=lambda s: draw(s["id"]))[:k]}
+    return out
+
+
+AGREE = ("consistent", "consistent_uncertain", "equivalent")
+
+
+def rule_agreement(verdicts):
+    """Share of correctly extracted rows (events_ok and anchor_ok Y) whose anchor-date version is the court's,
+    estimated per status from the reviewed rows and weighted by the number of rows of that status.
+    Returns (estimate or None, {status: (reviewed, both Y, rows)})."""
+    per = {}
+    for status in AGREE + ("inconsistent",):
+        rows = [v for v in verdicts if v["status"] == status]
+        seen = [v for v in rows if v["events_ok"].strip() and v["anchor_ok"].strip()]
+        ok = [v for v in seen if v["events_ok"].strip().upper() == "Y" and v["anchor_ok"].strip().upper() == "Y"]
+        per[status] = (len(seen), len(ok), len(rows))
+    if any(n and not seen for seen, _, n in per.values()):
+        return None, per
+    good = {s: n * ok / seen if seen else 0.0 for s, (seen, ok, n) in per.items()}
+    total = sum(good.values())
+    return (sum(good[s] for s in AGREE) / total if total else None), per
 
 
 REVIEW = ("events_ok", "anchor_ok", "why_differs", "note")
@@ -351,8 +394,12 @@ def items(args):
     write(DATA / "items.jsonl", out)
     n = len(out)
     print(f"{n} confirmed items; the version in force on the anchor date is the court's in "
-          f"{agree['consistent']} ({100 * agree['consistent'] / max(1, n):.1f}%); "
+          f"{agree['consistent']} ({100 * agree['consistent'] / max(1, n):.1f}%; not weighted); "
           f"why the others differ: {dict(Counter(o['why_differs'] for o in out if not o['rule_agrees']))}")
+    est, per = rule_agreement(list(verdicts.values()))
+    print("reviewed / both Y / rows per status:", {s: per[s] for s in per})
+    print("rule agreement among correctly extracted rows, weighted by status: "
+          + (f"{100 * est:.1f}%" if est is not None else "needs reviewed rows in every status"))
 
 
 def main(argv=None):
