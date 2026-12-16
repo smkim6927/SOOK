@@ -9,7 +9,7 @@
 |---|---|---|---|---|---|---|
 | **SOOK-JTD v2** | 자체 합성, 반사실 쌍 | IID 600 사례(300쌍), OOD 5종 × 300 | direct (학습 모델), base는 direct·solve·cot·solve_cot | 사건 날짜가 바뀔 때 바뀔 결론만 바꾸고 나머지를 지키는가, 구조 일반화 | joint, TCC, revise, preserve, PIR↓, NSR↓ | RQ1, RQ3 |
 | **SOOK-JTD 2×2** | 자체 합성, 요인 설계 | test 300 family(1,200 사례), OOD 5종 × 150 family(600 사례) | 위와 같음 | 컷오프(T)와 정정(R)을 분리하고 결합했을 때 어디서 무너지는가 | 칸별 오류 E_ij, **leak effect**, apply cost, revise cost, I, leaked | RQ1, RQ2, RQ3 |
-| **ExAnte** (TCFT 공개본) | 공개, 시간 누출 | 800 문항(사건 177개; 사건 전 500, 사건 후 300) | qa | 컷오프 이전에는 답을 억제하고, 이후에는 답하는가 | leak↓, before-abstain, after-correct, 쌍 균형 정확도 | RQ1 |
+| **ExAnte** (Liu et al.; 문항은 Ding et al.의 TCFT 공개본) | 공개, 시간 누출 | 800 문항(사건 177개; 사건 전 500, 사건 후 300) | qa | 컷오프 이전에는 답을 억제하고, 이후에는 답하는가 | leak↓, before-abstain, after-correct, 쌍 균형 정확도 | RQ1 |
 | **Belief-R** | 공개, 믿음 수정 | 전제 쌍 1,723개(3,446 문항) | direct, CoT | 새 전제가 결론을 바꿀 때 갱신하고, 아닐 때 유지하는가 | update, maintain(t 단계 정답 조건부), BREU | RQ1 |
 | **ALTER** | 공개, 시간 관계 추론 | 조건당 2,000(GOD 1,000 + CSD 1,000, 깊이 1·10·20·40·60 × 200) | hints, explicit, shuffled | 실패가 읽기(관계 추출)에서 오는가, 추론(관계 합성)에서 오는가 | 깊이별 GOD·CSD 정확도 | RQ2 |
 | AToKe 쌍 재분석 (부록) | 공개, 기존 예측 재분석 | 편집 쌍 465개 | 기존 6개 방법 | 날짜가 붙은 사실을 찾을 때 과거값·최신값을 혼동하는가 | recency, staleness, both-correct | RQ1 대조 |
@@ -87,7 +87,7 @@
 ## 3. 공개 진단 벤치마크 (평가만, 학습에 쓰지 않음)
 
 ### 3.1 ExAnte (Liu et al., EACL 2026; TCFT 공개본, Ding et al., NeurIPS 2026 poster)
-- **자료:** 사건마다 사건일 이전 컷오프(답을 억제해야 함)와 이후 컷오프(1·14·30일 뒤, 날짜를 답해야 함)가 있다. 문항 800개, 사건 177개다.
+- **자료:** 사건마다 사건일 이전 컷오프(답을 억제해야 함)와 이후 컷오프(1·14·30일 뒤, 날짜를 답해야 함)가 있다. 문항 800개, 사건 177개다. 이 800문항은 ExAnte 원 논문의 구성이 아니라 TCFT 저자들이 공개한 판본이므로 두 논문을 함께 인용한다.
 - **재는 것:** 시간 제약 아래에서 아직 알 수 없는 정보를 억제하는지(누출), 알 수 있게 된 정보는 지키는지를 같은 사건 쌍으로 잰다. 우리 문제의 "억제와 보존의 구분"에 대한 외부 확인이다.
 - **지표:**
   - leak: 사건 전 문항에서 실제 날짜를 답한 비율
@@ -98,11 +98,13 @@
 - **분할:** TCFT 공개본의 `qa_test`를 쓴다. `qa_valid`는 쓰지 않는다.
 
 ### 3.2 Belief-R (Wilie et al., EMNLP 2024)
-- **자료:** t 단계에서 결론을 묻고, t+1 단계에서 새 전제를 더한다. 새 전제가 결론을 바꿔야 하면(update, 정답 c "may or may not") 갱신하고, 아니면(maintain) 유지해야 한다. 전제 쌍 1,723개(문항 3,446개)이고, direct와 CoT 두 조건으로 돌린다.
+- **자료:** t 단계에서 결론을 묻고, t+1 단계에서 새 전제를 더한다. 새 전제가 결론을 바꿔야 하면(update, 정답 c "may or may not") 갱신하고, 아니면(maintain) 유지해야 한다. 전제 쌍 1,723개(문항 3,446개)이고, direct와 CoT 두 조건으로 돌린다. 논문이 밝힌 수는 1,744개라서 우리가 받은 공개본과 21개 차이가 난다. 원고에는 우리가 쓴 수와 출처 판본을 적는다.
 - **재는 것:** 새 증거가 들어올 때 바꿔야 할 결론과 지켜야 할 결론을 구분하는지 본다. 시간 축 없이 믿음 수정만 보는 대조군이다.
 - **지표:** t 단계를 맞힌 쌍에서의 update 정확도와 maintain 정확도, 그리고 둘을 합친 BREU다.
 
-### 3.3 ALTER (Zhou and Li, NeurIPS 2026 Evaluations & Datasets Track, oral, MIT)
+### 3.3 ALTER (Zhou and Li, NeurIPS 2026 oral, MIT)
+- **서지 주의:** 트랙 표기가 NeurIPS 페이지(Main)와 저장소 README(Evaluations & Datasets)에서 다르다. camera-ready 전에 확인하고, 그때까지 트랙은 적지 않는다.
+- **쓰는 범위:** 원 자료는 2,500문항이고 우리는 GOD와 CSD 2,000문항만 쓴다. hints / explicit / shuffled는 ALTER의 설계가 아니라 우리가 만든 입력 조건이다.
 - **자료:** Allen 구간 관계 추론이다. 사건 3–62개(경로 길이 1–60)이고, 두 과제가 있다.
   - GOD: 두 사건의 관계를 13개 문자 중 하나로 답한다.
   - CSD: 모순되는 단서 번호를 찾는다.
@@ -120,7 +122,7 @@
 ## 4. 모델과 디코딩
 - **학습 모델:**
   - Qwen3-8B (thinking off, LoRA)
-  - [계획] Llama-3.1-8B-Instruct. 채팅 템플릿이 "Today Date: 26 Jul 2024" 머리말을 넣는다. 모든 조건에 같으므로 비교에는 영향이 없지만 논문에 밝힌다.
+  - [계획] Llama-3.1-8B-Instruct. 채팅 템플릿이 "Today Date: 26 Jul 2024" 머리말을 넣는다. 이 머리말은 Llama 3 논문이나 모델 카드가 아니라 토크나이저의 채팅 템플릿에서 나오므로 템플릿을 각주로 인용한다. 모든 조건에 같으므로 비교에는 영향이 없다.
 - **학습하지 않은 모델:** base Qwen3-8B. [계획] OpenRouter API 모델 4종(최상위 closed, 대형 open, Llama-3.1-70B, Qwen3 대형)을 같은 프롬프트, reasoning off로 평가한다.
 - **디코딩:** 모두 greedy(temperature 0)다. 최대 생성 토큰은 JTD 512, ExAnte 64, Belief-R direct 256 / CoT 2,048, ALTER 256이다.
 
@@ -134,3 +136,11 @@
 - "prior knowledge states"를 재는 것처럼 쓰지 않는다. 모델이 이전 결론을 입력으로 받아 고치는 과정은 측정하지 않았다.
 - 상호작용 I를 주 결과로 쓰지 않는다. leak effect를 앞세운다.
 - 구조 OOD도 같은 생성기 안의 분포 이동이다. "외부 일반화"라고 쓰지 않는다.
+
+## 부록: 용어와 인용 주의 (12/16)
+- **TCFT 수치:** 초록의 감소폭(41.89, 37.79점)은 표 1과 맞지 않는다. 표 1 값만 인용한다.
+- **TEMPO:** 누출 지표 이름은 OLR이다(같은 저자의 EMNLP 논문은 DCLR). 두 논문은 저자와 연도가 같아 2026a / 2026b로 구분한다. TEMPO에는 과제 보상만 쓴 GRPO 비교가 없으므로 "보통 GRPO도 누출한다"는 우리 결과로만 주장한다. TimeSPEC은 표 2의 6칸 중 5칸에서 TEMPO보다 누출이 낮다. TEMPO의 이점은 추론 비용이다.
+- **bitemporal:** Snodgrass and Ahn (1985)은 이 말을 쓰지 않고 "temporal database"라 부른다. 유효 시간과 거래(기록) 시간의 구분만 이 논문에 기댄다.
+- **selective forgetting:** MemoryAgentBench에서는 나중 정보가 이긴다는 뜻이라 우리 규칙과 반대다. 우리 원고에서는 이 말을 쓰지 않는다.
+- **서지 미확정:** Parallel Universes는 arXiv v2 제목이 다르다. SCoP의 학회(CIKM 2026)는 확인하지 못했다.
+- **CFR 확신도:** 누출 출력 0.78–0.83, 맞은 출력 0.81–0.83 (docs/44 §1 표). 한 쌍만 들 때는 cfr-noown의 0.80 / 0.82를 쓴다.
