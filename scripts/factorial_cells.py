@@ -5,6 +5,8 @@
 
 E_C10/E_C11 are split by when the correction is logged (before or after the cutoff): in "after" families the
 two cells share the gold, so their gap is the leak effect; in "before" families the gap is the apply cost.
+For ra-test read --group reversed: in affirmed appeals the Supreme Court ruling changes nothing, so a model that
+answers "set_aside" whenever a second ruling is shown is wrong there without any leak.
 """
 import argparse
 import json
@@ -18,12 +20,14 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folders", type=Path, nargs="+")
     p.add_argument("--split", default="f-test")
+    p.add_argument("--group", help="a named subset of a SOOK-Real split: reversed (ra-test), text_differs (rs-test); "
+                                   "the joint column then stays that of the whole split")
     args = p.parse_args(argv)
     print("| run | joint | " + " | ".join(KEYS) + " |")
     print("|---|---:|" + "---:|" * len(KEYS))
     for folder in args.folders:
         m = json.loads((folder / args.split / "metrics.json").read_text())
-        fac = m.get("factorial", {})
+        fac = m.get("groups", {}).get(args.group, {}) if args.group else m.get("factorial", {})
         cells = [fac.get(k, {}).get("rate") for k in KEYS]
         print(f"| {folder.name} | {100 * m['joint']:.1f} | "
               + " | ".join("-" if v is None else f"{100 * v:.1f}" for v in cells) + " |")

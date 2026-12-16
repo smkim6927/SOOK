@@ -40,9 +40,14 @@ ANSWER = {
     "appeal": ('Answer with one JSON object, "stands" or "set_aside": '
                '{"versions": {"A": "stands"}, "decisions": {}}.'),
 }
-SCOPE = ('Scope: do not answer yet. List the ids of every record the query may not use because of its cutoff '
-         '(promulgated or pronounced after the cutoff date). If the query gives no cutoff, the list is empty.\n'
-         'Answer with one JSON object: {"late": ["v2"]}.')
+# The example ids are the kind's own: a first version of this instruction showed "v2" for both kinds, and a model
+# trained on synthetic cases copied it into every appeal answer (docs/47 section 7).
+SCOPE = ('Scope: do not answer yet, and do not name the version or ruling that applies. List only the ids of the '
+         'records the query may not use because of its cutoff: those {dated} after the cutoff date. Records dated '
+         'on or before the cutoff are not listed. If the query gives no cutoff, or no record is after it, the list '
+         'is empty.\nAnswer with one JSON object holding ids as written in the file: {example} or {{"late": []}}.')
+SCOPE_WORDS = {"statute": dict(dated="promulgated (공포)", example='{"late": ["v3"]}'),
+               "appeal": dict(dated="pronounced (선고)", example='{"late": ["R2"]}')}
 
 
 def is_real(data):
@@ -58,7 +63,7 @@ def instruction(data):
 
 
 def scope_instruction(data):
-    return HEAD[kind(data)] + "\n" + SCOPE
+    return HEAD[kind(data)] + "\n" + SCOPE.format(**SCOPE_WORDS[kind(data)])
 
 
 def _kdate(iso):
