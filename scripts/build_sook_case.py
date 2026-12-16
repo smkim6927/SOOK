@@ -153,23 +153,41 @@ def main(argv=None):
     ap.add_argument("--statutes", type=Path, default=ROOT / "external/repos/legalize-kr")
     ap.add_argument("--families", nargs="+", default=FAMILIES)
     ap.add_argument("--output", type=Path, default=ROOT / "data/processed/sook_case")
+    ap.add_argument("--chunk", type=int, default=0,
+                    help="statutes per corpus build (0: all at once). Many statutes at once need more memory than "
+                         "8 GB; the rows are the same, in statute order instead of judgment order")
     args = ap.parse_args(argv)
     rev = lambda repo: subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,  # noqa: E731
                                       check=True).stdout.strip()
     cites = scan(args.precedents, set(args.families))
     print(f"citations of superseded versions in {len({c[0] for c in cites})} judgments: {len(cites)}", flush=True)
-    corpus = kc.build_corpus(args.statutes, args.families)
-    rows, dropped = link(cites, corpus)
+    versions_of = lambda corpus, key: [  # noqa: E731
+        {"id": v.version_id, "promulgated": str(v.promulgated), "lo": str(v.lo), "hi": str(v.hi) if v.hi else None,
+         "status": v.status, "change_type": v.change_type, "basis": v.basis, "text": v.text} for v in corpus.timelines[key]]
+    rows, dropped, timelines = [], Counter(), {}
+    if args.chunk:
+        histories = kc.file_histories(args.statutes, [f"kr/{f}/" for f in args.families])
+        for k in range(0, len(args.families), args.chunk):
+            part = set(args.families[k:k + args.chunk])
+            corpus = kc.build_corpus(args.statutes, sorted(part),
+                                     histories={p: h for p, h in histories.items() if p.split("/")[1] in part})
+            got, drop = link([c for c in cites if family_kind(c[2].group("name"))[0] in part], corpus)
+            rows += got
+            dropped.update(drop)
+            timelines.update({key: versions_of(corpus, key) for key in {r["article_key"] for r in got}})
+            print(f"statutes {k + len(part)}/{len(args.families)}: {len(rows)} candidates", flush=True)
+            del corpus
+    else:
+        corpus = kc.build_corpus(args.statutes, args.families)
+        rows, dropped = link(cites, corpus)
+        timelines = {key: versions_of(corpus, key) for key in {r["article_key"] for r in rows}}
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / "candidates.jsonl").open("w", encoding="utf-8") as out:
         for r in rows:
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
     with (args.output / "timelines.jsonl").open("w", encoding="utf-8") as out:  # the cited articles' histories
-        for key in sorted({r["article_key"] for r in rows}):
-            versions = [{"id": v.version_id, "promulgated": str(v.promulgated), "lo": str(v.lo),
-                         "hi": str(v.hi) if v.hi else None, "status": v.status, "change_type": v.change_type,
-                         "basis": v.basis, "text": v.text} for v in corpus.timelines[key]]
-            out.write(json.dumps({"article_key": key, "versions": versions}, ensure_ascii=False) + "\n")
+        for key in sorted(timelines):
+            out.write(json.dumps({"article_key": key, "versions": timelines[key]}, ensure_ascii=False) + "\n")
     counts = {
         "citations": len(cites), "judgments_citing": len({c[0] for c in cites}), "dropped": dict(dropped),
         "candidates": len(rows), "judgments": len({r["judgment"] for r in rows}),

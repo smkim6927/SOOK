@@ -43,13 +43,14 @@
 #              on it, once -> $lm/eval-fresh/<run>
 #   realdata   data/processed/lm-real and data/processed/lm-mix from SOOK-Real (docs/46); unpacks
 #              data/release/SOOK-Real-v0.zip into data/processed/real when that folder is empty
-#   realeval   SOOK-Real test sets (rs-test, ra-test) for REAL_RUNS="base <run> ..." and REAL_MODES (default
+#   realeval   SOOK-Real test sets (rs-test, ra-test; v1: REAL_TAG=v1 REAL_DATA=data/processed/lm-real-v1
+#              REAL_SPLITS="rc-test rf-test" -> $lm/eval-real-v1, docs/48) for REAL_RUNS="base <run> ..." and REAL_MODES (default
 #              auto = the run's own decoding; or evaluate modes, e.g. "answer recall cutoff-meta s2a audit view") -> $lm/eval-real/<run>[-<mode>]
 #   report     experiments/lm/results-<model>.md
 # Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
 # lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
-# Variants: REAL_VARIANTS="f50 f150 rs ra" STAGES=realdata builds lm-real-f50 (50 real families per kind), lm-real-rs
-# (statutes only), ...; train on one with TRAIN_DATA=real-f50.
+# Variants: REAL_VARIANTS="f50 f150 rs ra v1 rc rf" STAGES=realdata builds lm-real-f50 (50 real families per kind),
+# lm-real-rs (statutes only), lm-real-v1 (all four kinds, docs/48), ...; train on one with TRAIN_DATA=real-f50.
 set -eu
 cd "$(dirname "$0")/../.."
 PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
@@ -183,6 +184,8 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         # the released files come with the repository (data/release); unpack them once
         [ -s data/processed/real/statute/test.jsonl ] && [ -s data/processed/real/appeal/test.jsonl ] \
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v0.zip').extractall('data/processed/real')"
+        [ -s data/processed/real/cited/test.jsonl ] && [ -s data/processed/real/facts/test.jsonl ] \
+            || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v1.zip').extractall('data/processed/real')"
         [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
         [ -s data/processed/lm-mix/manifest.json ] || "$PY_EVAL" -m sook.lm.real
         for v in ${REAL_VARIANTS:-}; do  # f<N>: N real families per kind; rs, ra: one kind only -> lm-real-<v>
@@ -200,12 +203,13 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 adapter="--adapter $lm/$run/adapter"
             fi
             for mode in ${REAL_MODES:-auto}; do  # auto: the run's own decoding (view for scope-then-answer runs)
-                out="$lm/eval-real/$run"; pick=
+                out="$lm/eval-real${REAL_TAG:+-$REAL_TAG}/$run"; pick=
                 [ "$mode" = auto ] || { out="$out-$mode"; pick="--mode $mode"; }
                 case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
                 # shellcheck disable=SC2086
                 [ -s "$out/summary.json" ] || "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" $adapter $pick $keep \
-                    --data data/processed/lm-real --splits ${REAL_SPLITS:-rs-test ra-test} ${REAL_LIMIT:+--limit $REAL_LIMIT} \
+                    --data "${REAL_DATA:-data/processed/lm-real}" --splits ${REAL_SPLITS:-rs-test ra-test} \
+                    ${REAL_LIMIT:+--limit $REAL_LIMIT} \
                     --output "$out"
             done
         done

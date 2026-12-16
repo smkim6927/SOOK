@@ -136,7 +136,7 @@ def load_inputs(split, v2=Path("data/processed/jtd-v2"), factorial=Path("data/pr
                 real=Path("data/processed/real")):
     """{example id: case input} for an lm split name (train, dev, v2-<split>, f-<split>, rs-<split>, ra-<split>);
     train and dev also take the SOOK-Real cases when that folder is present."""
-    if split[:3] in ("rs-", "ra-"):
+    if R.real_split(split):
         return R.load_inputs(split, real)
     if split.startswith("v2-"):
         sources = [("v2", v2 / f"{split[3:]}.jsonl")]

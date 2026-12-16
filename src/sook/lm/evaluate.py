@@ -32,6 +32,7 @@ from evaluation import factorial as F
 from evaluation.jtd_llm import answer, last_json
 from sook.lm import cfr as C
 from sook.lm.cfr import outputs_of
+from sook.lm.real import real_split
 from sook.tracking import progress
 
 SPLITS = ("v2-test_iid", "v2-test_ood_ops", "v2-test_ood_depth", "v2-test_ood_roles", "v2-test_ood_time",
@@ -332,7 +333,7 @@ def run(args, generate=None):
         examples = read(args.data / f"{split}.jsonl")
         if args.limit:
             fams = sorted({e["family"] for e in examples})
-            if split[:3] in ("rs-", "ra-"):  # real splits are ordered by law or by date: take a fixed random draw
+            if real_split(split):  # real splits are ordered by law or by date: take a fixed random draw
                 Random(f"limit/{split}").shuffle(fams)
             fams = fams[:args.limit]
             examples = [e for e in examples if e["family"] in set(fams)]
@@ -393,7 +394,7 @@ def run(args, generate=None):
             res["factorial"] = F.summarize(F.rows(cases, by_case))
             if mode in CONF_MODES:
                 res["leak"] = leak_flags(examples, cases, draft_out, conf, flags, final)
-        elif split[:3] in ("rs-", "ra-"):  # SOOK-Real: the same 2x2 summary, and its named subsets
+        elif real_split(split):  # SOOK-Real: the same 2x2 summary, and its named subsets
             from sook.lm import real as R
             fam = R.fam_rows(examples, {i: outputs_of(o) for i, o in final.items()})
             res["factorial"] = F.summarize(fam)

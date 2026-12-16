@@ -6,7 +6,9 @@
 For each folder: the error of every cell by condition of the case, and for statutes the direction of the wrong
 answers (an older or a newer version than the gold). Conditions: number of records shown in C11; days from the
 cutoff to the late record; whether the late record took effect on its promulgation day; and, for appeals, the
-outcome class and whether the Supreme Court ruling is after the model's own knowledge cutoff (--model-cutoff).
+outcome class and whether the Supreme Court ruling is after the model's own knowledge cutoff (--model-cutoff);
+for the v1 tasks (rc-test, rf-test) the placement, the number of excluded versions, whether the amendment the
+citation names is itself a record, the court, the decade and the facts tier.
 """
 import argparse
 from collections import defaultdict
@@ -48,6 +50,15 @@ def conditions(c11, model_cutoff):
     """{condition name: bucket} of a family, read from its C11 case."""
     late = [r for r in c11["records"] if r["id"] in R.late_records(c11)]
     out = {"records": bucket(len(c11["records"]), (2, 3, 5, 8))}
+    if R.kind(c11) in ("cited", "facts"):  # v1: the builder's own descriptors
+        m = c11["meta"]
+        out |= {"placement": m["placement"], "court": m["court_level"], "decided": f"{m['year'] // 10 * 10}s",
+                "law kind": m["law_kind"]}
+        if m["placement"] == "after":
+            out |= {"excluded versions": bucket(m["n_late"], (1, 2, 3)), "named amendment is a record": str(m["amendment_shown"])}
+        if "facts_tier" in m:
+            out["dates of the excerpt in the gold window"] = m["facts_tier"]
+        return out
     if R.kind(c11) == "statute":
         out["placement"] = "late record after cutoff" if c11["after_cutoff"] else "all records usable"
         if late:
