@@ -41,8 +41,8 @@
 #   diagrun    ExAnte, Belief-R, ALTER on finished adapters: DIAG_RUNS="<run> ..." -> $runs/diag-<model>-<run>
 #   fresh      a fresh factorial test set (FRESH_SEED, default 2027) and the final score of FRESH_RUNS="base <run> ..."
 #              on it, once -> $lm/eval-fresh/<run>
-#   realdata   data/processed/lm-real and data/processed/lm-mix from SOOK-Real (docs/46; unzip SOOK-Real-v0.zip into
-#              data/processed/real first, or run scripts/build_real_statute.py and scripts/build_real_appeal.py)
+#   realdata   data/processed/lm-real and data/processed/lm-mix from SOOK-Real (docs/46); unpacks
+#              data/release/SOOK-Real-v0.zip into data/processed/real when that folder is empty
 #   realeval   SOOK-Real test sets (rs-test, ra-test) for REAL_RUNS="base <run> ..." and REAL_MODES (default
 #              auto = the run's own decoding; or evaluate modes, e.g. "answer recall cutoff-meta s2a audit view") -> $lm/eval-real/<run>[-<mode>]
 #   report     experiments/lm/results-<model>.md
@@ -178,8 +178,9 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
         ;;
     realdata)
         need "$PY_EVAL" PY_EVAL
+        # the released files come with the repository (data/release); unpack them once
         [ -s data/processed/real/statute/test.jsonl ] && [ -s data/processed/real/appeal/test.jsonl ] \
-            || { echo "no SOOK-Real under data/processed/real: unzip SOOK-Real-v0.zip there"; exit 1; }
+            || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v0.zip').extractall('data/processed/real')"
         [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
         [ -s data/processed/lm-mix/manifest.json ] || "$PY_EVAL" -m sook.lm.real
         "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \

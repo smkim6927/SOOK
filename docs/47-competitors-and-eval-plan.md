@@ -121,10 +121,11 @@ TEMPO에 없는 것: 과제 보상만 쓴 GRPO, SFT 기준선. 우리는 둘 다
 
 ### 6.4 실행
 
+SOOK-Real 파일은 저장소의 `data/release/SOOK-Real-v0.zip`에 있고, `realdata` 단계가 알아서 푼다.
+
 HPC (돌고 있는 작업이 없을 때)
 ```sh
 cd ~/sumin_data/sook && git pull
-mkdir -p data/processed/real && unzip -o SOOK-Real-v0.zip -d data/processed/real
 PYTHONPATH=$PWD/src:$PWD ./.venv-lm/bin/python -m unittest tests.test_real_lm tests.test_view
 STAGES=realdata sh experiments/lm/run.sh          # 해시 두 줄이 6.1과 같은지 확인
 # 표 2: TEMPO식 (grpo-s777이 이미 있으면 건너뛴다)
@@ -145,7 +146,6 @@ python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval-real/* --sp
 연구실 서버 (표 1; 키는 셸에서만 export)
 ```sh
 cd /home/infonet/sumin/sook && git pull
-mkdir -p data/processed/real && unzip -o SOOK-Real-v0.zip -d data/processed/real
 export PY_EVAL=$(command -v python3)
 STAGES="data realdata" sh experiments/lm/run.sh
 M="openai/gpt-oss-120b anthropic/claude-sonnet-5"
