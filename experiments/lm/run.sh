@@ -48,6 +48,8 @@
 #   report     experiments/lm/results-<model>.md
 # Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
 # lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
+# Variants: REAL_VARIANTS="f50 f150 rs ra" STAGES=realdata builds lm-real-f50 (50 real families per kind), lm-real-rs
+# (statutes only), ...; train on one with TRAIN_DATA=real-f50.
 set -eu
 cd "$(dirname "$0")/../.."
 PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
@@ -183,6 +185,9 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v0.zip').extractall('data/processed/real')"
         [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
         [ -s data/processed/lm-mix/manifest.json ] || "$PY_EVAL" -m sook.lm.real
+        for v in ${REAL_VARIANTS:-}; do  # f<N>: N real families per kind; rs, ra: one kind only -> lm-real-<v>
+            [ -s "data/processed/lm-real-$v/manifest.json" ] || "$PY_EVAL" -m sook.lm.real --variant "$v"
+        done
         "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \
             data/processed/lm-real/manifest.json data/processed/lm-mix/manifest.json
         ;;

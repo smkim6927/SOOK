@@ -181,10 +181,10 @@ def sample_families(cases, n, rng):
     return [c for c in cases if c["family_id"] in keep]
 
 
-def split_rows(real, name, per_kind, rng):
-    """Examples and pairs of split `name` over both kinds; `per_kind` families of each (None: all)."""
+def split_rows(real, name, per_kind, rng, kinds=tuple(KINDS)):
+    """Examples and pairs of split `name` over `kinds`; `per_kind` families of each (None: all)."""
     examples, pairs = [], []
-    for source, folder in KINDS.items():
+    for source, folder in ((k, KINDS[k]) for k in kinds):
         cases = read(Path(real) / folder / f"{name}.jsonl")
         if per_kind is not None:
             cases = sample_families(cases, per_kind, rng)
@@ -217,9 +217,11 @@ def halve(examples, pairs, rng):
     return examples, [p for p in pairs if p["a"] in ids and p["b"] in ids]
 
 
-def build(real, output, synth=None, mix=None, size=None, seed=911):
+def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=tuple(KINDS), families=None):
     """`output` (real only) and, with `synth` and `mix`, the half-and-half folder. `size`: training examples of
-    each folder (default: as many as the synthetic training set, else 8,000); dev is a quarter of it."""
+    each folder (default: as many as the synthetic training set, else 8,000); dev is a quarter of it.
+    `kinds`: train on these kinds only (the test sets of both are always written). `families`: training
+    families per kind instead of `size` (the low-data conditions); dev keeps a quarter as many, at least 25."""
     synth_rows = {}
     if synth is not None:
         synth_rows = {s: (read(synth / f"{s}.jsonl"), read(synth / f"pairs-{s}.jsonl")) for s in ("train", "dev")}
@@ -228,11 +230,14 @@ def build(real, output, synth=None, mix=None, size=None, seed=911):
     plans = [(output, 1.0)] + ([(mix, 0.5)] if mix is not None and synth is not None else [])
     for folder, share in plans:
         folder.mkdir(parents=True, exist_ok=True)
-        manifest = {"files": {}, "counts": {}, "size": size, "real_share": share, "seed": seed}
+        manifest = {"files": {}, "counts": {}, "size": size, "real_share": share, "seed": seed,
+                    "kinds": list(kinds), "families_per_kind": families}
         for name, total in (("train", size), ("dev", size // 4)):
             rng = Random(f"lm-real/{seed}/{name}/{share}")
-            per_kind = max(1, round(total * share / (4 * len(KINDS))))  # four cells per family
-            examples, pairs = split_rows(real, name, per_kind, rng)
+            per_kind = max(1, round(total * share / (4 * len(kinds))))  # four cells per family
+            if families is not None:
+                per_kind = families if name == "train" else max(25, families // 4)
+            examples, pairs = split_rows(real, name, per_kind, rng, kinds)
             if share < 1:
                 more, more_pairs = halve(*synth_rows[name], rng)
                 examples, pairs = more + examples, more_pairs + pairs
@@ -291,8 +296,18 @@ def main(argv=None):
     p.add_argument("--mix", type=Path, default=Path("data/processed/lm-mix"))
     p.add_argument("--no-mix", action="store_true")
     p.add_argument("--size", type=int, help="training examples per folder (default: the synthetic training set's)")
+    p.add_argument("--variant", help="a real-only training variant, written to <output>-<variant>: f<N> = N training "
+                                     "families per kind (f50, f150); rs or ra = that kind only, at the default size")
     args = p.parse_args(argv)
     synth = args.synth if (args.synth / "train.jsonl").exists() else None
+    if args.variant:
+        size = args.size or (sum(1 for _ in (synth / "train.jsonl").open(encoding="utf-8")) if synth else None)
+        out = args.output.with_name(f"{args.output.name}-{args.variant}")
+        if args.variant in KINDS:
+            return build(args.real, out, size=size, kinds=(args.variant,))
+        if not (args.variant[0] == "f" and args.variant[1:].isdigit()):
+            raise SystemExit(f"unknown variant {args.variant}: use f<N>, rs or ra")
+        return build(args.real, out, size=size, families=int(args.variant[1:]))
     if synth is None and not args.no_mix:
         raise SystemExit(f"{args.synth} is missing: build it first (python -m sook.lm.data) or pass --no-mix")
     build(args.real, args.output, None if args.no_mix else synth, None if args.no_mix else args.mix, args.size)
