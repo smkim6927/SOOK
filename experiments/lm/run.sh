@@ -32,7 +32,8 @@
 #              its scope replies) adds prompt-only comparisons on
 #              API_MODE_SPLITS (default f-test v2-test_iid); API_MAIN=no skips the 12 splits and diagnostics;
 #              API_TAG names a variant (e.g. reasoning on) and API_MAX_NEW_TOKENS raises the output budget;
-#              API_DATA and API_FACTORIAL point the API_MODES runs at another build (the fresh test set);
+#              API_DATA and API_FACTORIAL point the API_MODES runs at another build (the fresh test set, or
+#              API_DATA=data/processed/lm-real with API_MODE_SPLITS="rs-test ra-test"); API_LIMIT=<families> caps a split;
 #              API_EXTRA (JSON merged into each request), key from OPENROUTER_API_KEY in the environment;
 #              check prices first: python scripts/api_cost.py --model <id> ...
 #   ablate     eval-only comparisons on finished adapters: ABL_RUNS="<run> ...", ABL_MODES (default recall view
@@ -40,7 +41,13 @@
 #   diagrun    ExAnte, Belief-R, ALTER on finished adapters: DIAG_RUNS="<run> ..." -> $runs/diag-<model>-<run>
 #   fresh      a fresh factorial test set (FRESH_SEED, default 2027) and the final score of FRESH_RUNS="base <run> ..."
 #              on it, once -> $lm/eval-fresh/<run>
+#   realdata   data/processed/lm-real and data/processed/lm-mix from SOOK-Real (docs/46; unzip SOOK-Real-v0.zip into
+#              data/processed/real first, or run scripts/build_real_statute.py and scripts/build_real_appeal.py)
+#   realeval   SOOK-Real test sets (rs-test, ra-test) for REAL_RUNS="base <run> ..." and REAL_MODES (default
+#              auto = the run's own decoding; or evaluate modes, e.g. "answer recall cutoff-meta s2a audit view") -> $lm/eval-real/<run>[-<mode>]
 #   report     experiments/lm/results-<model>.md
+# Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
+# lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
 set -eu
 cd "$(dirname "$0")/../.."
 PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
@@ -50,7 +57,8 @@ export WANDB_PROJECT=${WANDB_PROJECT:-SOOK} WANDB_CONSOLE=${WANDB_CONSOLE:-off}
 MODEL=${MODEL:-Qwen/Qwen3-8B}
 tag=$(basename "$MODEL")
 runs=${RUN_DIR:-experiments/runs}
-lm=$runs/lm-$tag
+lm=$runs/lm-$tag${TRAIN_DATA:+-$TRAIN_DATA}
+train_data=${TRAIN_DATA:+--data data/processed/lm-$TRAIN_DATA}
 SEEDS=${SEEDS:-777}
 SFT0=${SFT0:-yes}
 R_HEAD=${R_HEAD:-16}
@@ -131,8 +139,9 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 name=${spec%%:*} rank=${spec#*:}
                 out="$lm/$name-r$rank-s$seed"
                 [ -e "$out/done" ] && continue
+                # shellcheck disable=SC2086
                 "$PY_TRAIN" -m sook.lm.train --condition "$name" --rank "$rank" --seed "$seed" --model "$MODEL" --output "$out" \
-                    2>&1 | tee -a "$out.log"
+                    $train_data 2>&1 | tee -a "$out.log"
                 [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
             done
             for cond in $CONDS; do
@@ -146,12 +155,12 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                     [ -e "$init/drafts-train.done" ] || { echo "drafts failed: $init (see $init/drafts-train.log)"; exit 1; }
                 fi
                 case $cond in
-                grpo|cfr|rlcr-only) extra="--max-steps $GRPO_STEPS --lr 1e-5 --accumulate 8" ;;
+                grpo|grpo-tempo|cfr|rlcr-only) extra="--max-steps $GRPO_STEPS --lr 1e-5 --accumulate 8" ;;
                 *) extra="--max-pairs $MAX_PAIRS --lr 2e-5 --accumulate 8" ;;
                 esac
                 # shellcheck disable=SC2086
                 "$PY_TRAIN" -m sook.lm.train --condition "$cond" --seed "$seed" --model "$MODEL" --init "$init" \
-                    --output "$out" $extra 2>&1 | tee -a "$out.log"
+                    --output "$out" $extra $train_data 2>&1 | tee -a "$out.log"
                 [ -e "$out/done" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
             done
         done
@@ -165,6 +174,34 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             [ "$lm/eval/$name/summary.json" -nt "$run/done" ] && continue  # done, and not retrained since
             # shellcheck disable=SC2086
             "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" --adapter "$run/adapter" --output "$lm/eval/$name" --tau $TAUS
+        done
+        ;;
+    realdata)
+        need "$PY_EVAL" PY_EVAL
+        [ -s data/processed/real/statute/test.jsonl ] && [ -s data/processed/real/appeal/test.jsonl ] \
+            || { echo "no SOOK-Real under data/processed/real: unzip SOOK-Real-v0.zip there"; exit 1; }
+        [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
+        [ -s data/processed/lm-mix/manifest.json ] || "$PY_EVAL" -m sook.lm.real
+        "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \
+            data/processed/lm-real/manifest.json data/processed/lm-mix/manifest.json
+        ;;
+    realeval)  # SOOK-Real test sets: REAL_RUNS="base cad+-s777 view-cut-bal-s777" REAL_MODES="answer view"
+        need "$PY_EVAL" PY_EVAL
+        [ -s data/processed/lm-real/rs-test.jsonl ] || { echo "run the realdata stage first"; exit 1; }
+        for run in ${REAL_RUNS:?set REAL_RUNS to base and/or run folder names}; do
+            if [ "$run" = base ]; then adapter=; else
+                [ -e "$lm/$run/done" ] || { echo "skip $run: not trained"; continue; }
+                adapter="--adapter $lm/$run/adapter"
+            fi
+            for mode in ${REAL_MODES:-auto}; do  # auto: the run's own decoding (view for scope-then-answer runs)
+                out="$lm/eval-real/$run"; pick=
+                [ "$mode" = auto ] || { out="$out-$mode"; pick="--mode $mode"; }
+                case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
+                # shellcheck disable=SC2086
+                [ -s "$out/summary.json" ] || "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" $adapter $pick $keep \
+                    --data data/processed/lm-real --splits ${REAL_SPLITS:-rs-test ra-test} ${REAL_LIMIT:+--limit $REAL_LIMIT} \
+                    --output "$out"
+            done
         done
         ;;
     ablate)  # eval-only comparisons on finished adapters (docs/44 3.7): ABL_RUNS="cad+-s777 view-cut-bal-s777"
@@ -253,7 +290,7 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
                 fi
                 "$PY_EVAL" -m sook.lm.evaluate --backend openrouter --model "$m" ${API_EXTRA:+--api-extra "$API_EXTRA"} \
                     ${API_MAX_NEW_TOKENS:+--max-new-tokens $API_MAX_NEW_TOKENS} --mode "$mode" $keep \
-                    ${API_DATA:+--data "$API_DATA"} ${API_FACTORIAL:+--factorial "$API_FACTORIAL"} \
+                    ${API_DATA:+--data "$API_DATA"} ${API_FACTORIAL:+--factorial "$API_FACTORIAL"} ${API_LIMIT:+--limit $API_LIMIT} \
                     --splits ${API_MODE_SPLITS:-f-test v2-test_iid} --output "$runs/api-lm/$name-$mode"
             done
         done

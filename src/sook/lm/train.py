@@ -16,6 +16,8 @@ Stage 2, one pair of worlds (x, x') per micro-step, NLL on both worlds' gold ans
   twinpo    + TwinPO (one sigmoid over both worlds' margins)
   twinipo   + TwinIPO
   grpo      sampled answers rewarded by output accuracy (no pairs; G samples per prompt)
+  grpo-tempo  grpo with the two-mode reward of TEMPO (Zhang and Stadie, NeurIPS 2026, Eq. 2-4): if any sample
+            of a group leaks, every sample is rewarded exp(-0.5 * leaked outputs); else the grpo reward
   sir       Selective Impact Revision (proposed):
             - impact text: the target starts with the impact sets (what each usable correction and the
               cutoff change), then the answer
@@ -65,6 +67,9 @@ CONDITIONS = {
     "twinpo": dict(stage=2, objective="twinpo", target="answer"),
     "twinipo": dict(stage=2, objective="twinipo", target="answer"),
     "grpo": dict(stage=2, objective="grpo", target="answer"),
+    # TEMPO-style: the same sampled prompts as grpo (its stream); only the reward gate differs. Leaks are
+    # counted exactly by the resolver (no LLM judge), which favours this baseline (docs/47)
+    "grpo-tempo": dict(stage=2, objective="grpo", target="answer", gate="tempo", stream="grpo"),
     "sir": dict(stage=2, objective="sir", target="impact", head=True, revise=True, preserve=True),
     "sir-head": dict(stage=2, objective="sir", target="impact", head=False, revise=True, preserve=True),
     "sir-text": dict(stage=2, objective="sir", target="answer", head=True, revise=True, preserve=True),
@@ -358,11 +363,20 @@ def stage2_units(cfg, pairs, examples, rng, epochs):
     return units
 
 
-def with_scope_rows(units, inputs, source, passes, rng):
+SCOPE_WORLDS = 400  # v2 training worlds with a cutoff in the synthetic training set
+
+
+def with_scope_rows(units, inputs, source, passes, rng, keep=None):
     """`units` with scope-only units for every `source` world with a cutoff (`passes` times each), put at random
-    positions; the given units keep their order."""
+    positions; the given units keep their order. `keep`: the training example ids (default: every input). When
+    the training set has fewer than SCOPE_WORLDS such worlds (real or mixed data), other worlds with a cutoff
+    fill up to that number, so every data condition gets the same number of scope rows."""
     from sook.lm import view as V
-    ids = sorted(i for i, d in inputs.items() if i.startswith(source + ":") and V.cutoff(d) is not None)
+    cut = sorted(i for i, d in inputs.items() if (keep is None or i in keep) and V.cutoff(d) is not None)
+    ids = [i for i in cut if i.startswith(source + ":")]
+    if keep is not None and len(ids) < SCOPE_WORLDS:
+        rest = [i for i in cut if not i.startswith(source + ":")]
+        ids = sorted(ids + Random(f"scope-fill/{len(ids)}/{len(rest)}").sample(rest, min(SCOPE_WORLDS - len(ids), len(rest))))
     extra = [("scope", i) for _ in range(passes) for i in ids]
     rng.shuffle(extra)
     at = set(rng.sample(range(len(units) + len(extra)), len(extra)))
@@ -434,6 +448,26 @@ def cfr_loss(cfg, args, model, enc, p, a, b, drafts, rng, device, log):
     return total
 
 
+def leak_count(text, leak):
+    """Outputs of a sampled answer that take the value they have only with records after the cutoff; None when
+    the answer does not parse."""
+    from evaluation.jtd_llm import answer, last_json
+    obj = last_json(text)
+    if obj is None:
+        return None
+    pred = answer(obj)
+    got = {**pred["versions"], **{d: (v.get("label"), v.get("amount")) for d, v in pred["decisions"].items()}}
+    return sum(got.get(f) == _value(v) for f, v in leak.items())
+
+
+def tempo_rewards(counts, perf):
+    """TEMPO's mode gate over one group: leakage mode if any sample leaks (reward exp(-0.5 n), 0 for an unparsed
+    sample), else performance mode (the given task rewards)."""
+    if not any(counts):
+        return list(perf)
+    return [0.0 if n is None else math.exp(-0.5 * n) for n in counts]
+
+
 def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False):
     """Scope-then-answer NLL of a pair: per world with a cutoff, the scope list and the answer on the case
     rewritten as known (the gold rewrite); per world without one, the answer on the usual prompt."""
@@ -464,7 +498,8 @@ def critique_loss(model, enc, a, b, inputs, device, log, rng, with_answer):
     total = 0.0
     for w in (a, b):
         data = inputs[w["id"]]
-        over = K.leaked(data)
+        from sook.lm import view as V
+        over = V.leak_values(data)
         if rng.random() < 0.5:
             over = {}
         rows = [(K.critique_prompt(data, response(w, "answer", over)), K.critique_target(over))]
@@ -527,7 +562,13 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
                 log["acc"].append(sum(x[0] for x in parsed) / len(parsed))
                 log["brier"].append(sum(x[1] for x in parsed) / len(parsed))
         else:
-            rewards = torch.tensor([reward(e, t) for t in texts], device=device)
+            values = [reward(e, t) for t in texts]
+            if cfg.get("gate") == "tempo":
+                from sook.lm import view as V
+                counts = [leak_count(t, V.leak_values(inputs[e["id"]])) for t in texts]
+                values = tempo_rewards(counts, values)
+                log["leak"].append(sum(bool(n) for n in counts) / len(counts))
+            rewards = torch.tensor(values, device=device)
         adv = O.group_advantages(rewards)
         log["reward"].append(rewards.mean().item())
         if not adv.abs().sum():
@@ -613,9 +654,9 @@ def train(args):
     if max_pairs:
         pairs = Random(f"lm/{args.seed}/pairs").sample(pairs, min(max_pairs, len(pairs)))
     drafts, inputs = {}, None
-    if cfg.get("objective") in ("view", "critique"):
+    if cfg.get("objective") in ("view", "critique") or cfg.get("gate"):
         from sook.lm.view import load_inputs
-        inputs = load_inputs("train", args.v2, args.factorial)
+        inputs = load_inputs("train", args.v2, args.factorial, args.real)
     if cfg.get("objective") == "cfr":
         path = args.init / "drafts-train.jsonl"
         if not path.exists():
@@ -634,7 +675,7 @@ def train(args):
     units = (stage1_units(cfg, examples, rng, args.epochs) if cfg["stage"] == 1
              else stage2_units(cfg, pairs, ex, rng, args.epochs))
     if cfg.get("scope_extra"):
-        units = with_scope_rows(units, inputs, *cfg["scope_extra"], Random(f"lm/{args.seed}/scope-extra"))
+        units = with_scope_rows(units, inputs, *cfg["scope_extra"], Random(f"lm/{args.seed}/scope-extra"), keep=set(ex))
     if args.max_steps:
         units = units[:args.max_steps * args.accumulate]
     total = math.ceil(len(units) / args.accumulate)
@@ -663,7 +704,7 @@ def train(args):
         for step in range(state["step"], total):
             for g, lr in zip(optimizer.param_groups, base_lrs, strict=True):
                 g["lr"] = lr * schedule(step, total, warmup)
-            log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "compensated", "repair", "corrupted",
+            log = {k: [] for k in ("nll", "pair", "preserve", "head", "reward", "leak", "compensated", "repair", "corrupted",
                                    "flagged", "unflagged_wrong", "acc", "brier", "nll_conf", "scope", "critique")}
             optimizer.zero_grad(set_to_none=True)
             for unit in units[step * args.accumulate:(step + 1) * args.accumulate]:
@@ -682,7 +723,7 @@ def train(args):
                 wb.log({f"train/{k}": v for k, v in values.items()})
             if bar is not None:
                 bar.set_postfix({k: f"{v:.3f}" for k, v in values.items()
-                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier", "scope", "critique")},
+                                 if k in ("nll", "pair", "preserve", "head", "reward", "repair", "brier", "scope", "critique", "leak")},
                                 refresh=False)
                 bar.update(1)
             if (step + 1) % args.save_every == 0 or step + 1 == total:
@@ -708,6 +749,7 @@ def parse(argv=None):
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
     p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"), help="case inputs (view)")
     p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"), help="case inputs (view)")
+    p.add_argument("--real", type=Path, default=Path("data/processed/real"), help="SOOK-Real case inputs (view)")
     p.add_argument("--init", type=Path, help="run folder to start from (stage 2: a stage-1 run; stage 3: a stage-2 run)")
     p.add_argument("--output", type=Path)
     p.add_argument("--rank", type=int, default=16, help="LoRA rank of a stage-1 run")

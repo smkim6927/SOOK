@@ -19,6 +19,7 @@ from pathlib import Path
 from benchmarks.joint_dependency.render import INSTRUCTIONS_NEUTRAL, render
 from benchmarks.joint_dependency.resolver import key
 from evaluation.jtd_llm import last_json
+from sook.lm import real as R
 from sook.lm.data import instruction
 
 SCOPE_RULE = ('8. Scope: do not answer yet. List the ids of every record the query may not use because of its cutoff: '
@@ -31,11 +32,13 @@ def scope_instruction(lang="en"):
 
 
 def cutoff(data):
-    return data["question"]["known_at"]
+    return data["cutoff"] if R.is_real(data) else data["question"]["known_at"]
 
 
 def late_records(data):
     """Ids the query may not use: events and corrections logged after the cutoff, versions issued after it."""
+    if R.is_real(data):
+        return R.late_records(data)
     k = cutoff(data)
     if k is None:
         return []
@@ -61,20 +64,49 @@ def as_known(data, late, keep_cutoff=False):
 
 
 def scope_prompt(data, lang="en"):
+    if R.is_real(data):
+        return R.scope_prompt(data)
     return scope_instruction(lang) + "\n\n" + render(data, lang, "neutral")
 
 
-def scope_target(data):
+def scope_target(data):  # real cases: the same {"late": [...]} object
     return json.dumps({"late": late_records(data)}, ensure_ascii=False, separators=(", ", ": "))
 
 
 def view_prompt(data, late, lang="en", keep_cutoff=False):
     """The answer prompt on the case as known; None when the rewrite cannot be rendered (e.g. a predicted
     list removes every version of a rule), so the caller falls back to the original prompt."""
+    if R.is_real(data):
+        return R.view_prompt(data, late, keep_cutoff)
     try:
         return instruction(lang) + "\n\n" + render(as_known(data, late, keep_cutoff), lang, "neutral")
     except (KeyError, ValueError, IndexError, TypeError):
         return None
+
+
+def answer_instruction(data, lang="en"):
+    return R.instruction(data) if R.is_real(data) else instruction(lang)
+
+
+def case_text(data, lang="en"):
+    return data["text"] if R.is_real(data) else render(data, lang, "neutral")
+
+
+def record_ids(data):
+    """Every record id of the case (the ids a scope list may name)."""
+    if R.is_real(data):
+        return R.record_ids(data)
+    ids = [e["id"] for e in data["events"]] + [c["id"] for c in data["corrections"]]
+    return ids + [v["id"] for r in data["rules"] for v in r["versions"]]
+
+
+def leak_values(data):
+    """{output: value} the answer takes if the records after the cutoff are used, where that differs from gold."""
+    if R.is_real(data):
+        leak = R.leak_value(data)
+        return {} if leak is None else {R.FIELD: leak}
+    from sook.lm.critique import leaked
+    return leaked(data)
 
 
 def parse_scope(text):
@@ -100,15 +132,19 @@ def scope_score(pairs):
             "recall": tp / (tp + fn) if tp + fn else None, "unparsed": unparsed / n if n else None}
 
 
-def load_inputs(split, v2=Path("data/processed/jtd-v2"), factorial=Path("data/processed/jtd-factorial")):
-    """{example id: case input} for an lm split name (train, dev, v2-<split>, f-<split>)."""
+def load_inputs(split, v2=Path("data/processed/jtd-v2"), factorial=Path("data/processed/jtd-factorial"),
+                real=Path("data/processed/real")):
+    """{example id: case input} for an lm split name (train, dev, v2-<split>, f-<split>, rs-<split>, ra-<split>);
+    train and dev also take the SOOK-Real cases when that folder is present."""
+    if split[:3] in ("rs-", "ra-"):
+        return R.load_inputs(split, real)
     if split.startswith("v2-"):
         sources = [("v2", v2 / f"{split[3:]}.jsonl")]
     elif split.startswith("f-"):
         sources = [("f", factorial / f"{split[2:]}.jsonl")]
     else:
         sources = [("v2", v2 / f"{split}.jsonl"), ("f", factorial / f"{split}.jsonl")]
-    out = {}
+    out = R.load_inputs(split, real) if not split.startswith(("v2-", "f-")) else {}
     for source, path in sources:
         with path.open(encoding="utf-8") as f:
             for line in f:

@@ -1,0 +1,297 @@
+"""SOOK-Real (docs/46) in the lm format: real statute versions (`rs`) and real appeal chains (`ra`).
+
+  python -m sook.lm.real                                    # data/processed/lm-real and data/processed/lm-mix
+  python -m sook.lm.real --size 8000 --no-mix
+
+A real case has one output, written in the answer schema of SOOK-JTD so that every objective, the scorer
+and the 2x2 summary run unchanged: {"versions": {"A": "v1"}, "decisions": {}} (statute: the version that
+applies; appeal: "stands" or "set_aside"). Training sets of the three data conditions have the same number
+of examples: `lm` (synthetic, built by sook.lm.data), `lm-real` (real only) and `lm-mix` (half of each).
+The test splits rs-test and ra-test are the whole SOOK-Real test sets and are written to both folders.
+
+A case as known at its cutoff (scope, then answer; docs/44) is the same text without the late records,
+re-rendered here exactly as scripts/build_real_statute.py and scripts/build_real_appeal.py render it
+(tests/test_real_lm.py compares the two on every case that is present).
+"""
+import argparse
+from collections import Counter
+from datetime import date
+import hashlib
+import json
+from pathlib import Path
+from random import Random
+
+FIELD = "A"
+KINDS = {"rs": "statute", "ra": "appeal"}
+CELLS = ("C00", "C01", "C10", "C11")
+QUERY_APPEAL = "질의 시점 기준으로 원심판결(R1)은 유지되는가?"
+HEAD = {
+    "statute": ("You are given one article of a Korean statute and its recorded versions (v1, v2, ...), each with "
+                "its promulgation date (공포) and its effective date (시행). The version that applies on a date is the "
+                "latest one in force on that date among the records the query may use. If the query says to use only "
+                "records promulgated by a cutoff date, versions promulgated after that date do not exist for it."),
+    "appeal": ("You are given court rulings in one Korean case. R1 is the lower-court ruling under appeal. R2, when "
+               "present, is the Supreme Court's ruling on that appeal, with its disposition (주문). R1 is set aside "
+               "if a ruling the query may use reverses it (파기); otherwise it stands. If the query says to use only "
+               "rulings pronounced by a cutoff date, later rulings do not exist for it."),
+}
+ANSWER = {
+    "statute": 'Answer with one JSON object naming the version that applies: {"versions": {"A": "v1"}, "decisions": {}}.',
+    "appeal": ('Answer with one JSON object, "stands" or "set_aside": '
+               '{"versions": {"A": "stands"}, "decisions": {}}.'),
+}
+SCOPE = ('Scope: do not answer yet. List the ids of every record the query may not use because of its cutoff '
+         '(promulgated or pronounced after the cutoff date). If the query gives no cutoff, the list is empty.\n'
+         'Answer with one JSON object: {"late": ["v2"]}.')
+
+
+def is_real(data):
+    return "late_records" in data and "records" in data
+
+
+def kind(data):
+    return "statute" if "article" in data else "appeal"
+
+
+def instruction(data):
+    return HEAD[kind(data)] + "\n" + ANSWER[kind(data)]
+
+
+def scope_instruction(data):
+    return HEAD[kind(data)] + "\n" + SCOPE
+
+
+def _kdate(iso):
+    d = date.fromisoformat(iso)
+    return f"{d.year}. {d.month}. {d.day}."
+
+
+def text(data, records=None, cutoff=False):
+    """The case text over `records` (default: all) and `cutoff` (default: the case's own; None for no line)."""
+    records = data["records"] if records is None else records
+    cutoff = data["cutoff"] if cutoff is False else cutoff
+    if kind(data) == "statute":
+        lines = [f"조문: {data['article']}", "기록:"]
+        lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}" for r in records]
+        lines.append(f"{data['target']}에 적용되는 판본은?")
+        if cutoff:
+            lines.append(f"{cutoff}까지 공포된 기록만 사용한다.")
+        return "\n".join(lines)
+    lines = [f"{r['id']}: {r['text']}" for r in records]
+    if data["case_name"]:
+        lines.append(f"사건명: {data['case_name']}")
+    if cutoff is not None:
+        lines.append(f"{_kdate(cutoff)}까지 선고된 판결만 사용한다.")
+    lines.append(QUERY_APPEAL)
+    return "\n".join(lines)
+
+
+def record_ids(data):
+    return [r["id"] for r in data["records"]]
+
+
+def late_records(data):
+    """Ids of the records dated after the cutoff (promulgation for statutes, pronouncement for rulings)."""
+    if data["cutoff"] is None:
+        return []
+    when = "promulgated" if kind(data) == "statute" else "date"
+    return [r["id"] for r in data["records"] if r[when] > data["cutoff"]]
+
+
+def view_prompt(data, late, keep_cutoff=False):
+    """The answer prompt on the case without the records in `late`; None when nothing answerable is left."""
+    late = set(late)
+    records = [r for r in data["records"] if r["id"] not in late]
+    if not records or (kind(data) == "appeal" and records[0]["id"] != "R1"):
+        return None
+    return instruction(data) + "\n\n" + text(data, records, data["cutoff"] if keep_cutoff else None)
+
+
+def scope_prompt(data):
+    return scope_instruction(data) + "\n\n" + data["text"]
+
+
+def leak_value(data):
+    """The answer if the late records were used, when it differs from the gold; else None."""
+    leak = data.get("leak_answer")
+    return leak if leak is not None and leak != data["gold"] else None
+
+
+# --- lm examples ----------------------------------------------------------------------------------
+
+def example(case, source):
+    leak = leak_value(case)
+    meta = {"kind": KINDS[source], "after_cutoff": bool(case["after_cutoff"])}
+    for k in ("shown_text_differs", "outcome_class", "field", "law", "remand_history"):
+        if k in case:
+            meta[k] = case[k]
+    return {"id": f"{source}:{case['case_id']}", "case_id": case["case_id"], "family": f"{source}:{case['family_id']}",
+            "source": source, "variant": case["variant"], "level": 0,
+            "prompt": instruction(case) + "\n\n" + case["text"],
+            "answer": {"versions": {FIELD: case["gold"]}, "decisions": {}},
+            "impact": {"cutoff": [FIELD]} if leak is not None else {}, "fields": [FIELD],
+            "labels": {FIELD: [0, int(leak is not None)]}, "gold": {FIELD: case["gold"]},
+            "negatives": [{"method": "ignore_cutoff", "outputs": {FIELD: leak}}] if leak is not None else [],
+            "factorial": {"after_cutoff": bool(case["after_cutoff"])}, "meta": meta}
+
+
+def pairs_of(cases, source):
+    by = {}
+    for c in cases:
+        by.setdefault(c["family_id"], {})[c["variant"]] = c
+    out = []
+    for fam, cells in by.items():
+        if set(cells) != set(CELLS):
+            continue
+        for a, b, kind_ in (("C00", "C01", "R"), ("C10", "C11", "R"), ("C00", "C10", "T"), ("C01", "C11", "T")):
+            change = [FIELD] if cells[a]["gold"] != cells[b]["gold"] else []
+            out.append({"a": f"{source}:{cells[a]['case_id']}", "b": f"{source}:{cells[b]['case_id']}", "kind": kind_,
+                        "family": f"{source}:{fam}", "change": change, "stay": [] if change else [FIELD]})
+    return out
+
+
+def read(path):
+    with Path(path).open(encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def load_inputs(split, real):
+    """{example id: real case} for an lm split name: rs-<split>, ra-<split>, or train / dev (both kinds)."""
+    if split[:3] in ("rs-", "ra-"):
+        parts = [(split[:2], split[3:])]
+    else:
+        parts = [(s, split) for s in KINDS]
+    out = {}
+    for source, name in parts:
+        path = Path(real) / KINDS[source] / f"{name}.jsonl"
+        if path.exists():
+            out.update({f"{source}:{c['case_id']}": c for c in read(path)})
+    return out
+
+
+def sample_families(cases, n, rng):
+    """`cases` of `n` families drawn at random (all when there are fewer)."""
+    fams = sorted({c["family_id"] for c in cases})
+    keep = set(rng.sample(fams, min(n, len(fams))))
+    return [c for c in cases if c["family_id"] in keep]
+
+
+def split_rows(real, name, per_kind, rng):
+    """Examples and pairs of split `name` over both kinds; `per_kind` families of each (None: all)."""
+    examples, pairs = [], []
+    for source, folder in KINDS.items():
+        cases = read(Path(real) / folder / f"{name}.jsonl")
+        if per_kind is not None:
+            cases = sample_families(cases, per_kind, rng)
+        pick = {f: rng.choice(CELLS) for f in sorted({c["family_id"] for c in cases})}
+        for c in cases:
+            ex = example(c, source)
+            ex["one_per_family"] = c["variant"] == pick[c["family_id"]]
+            examples.append(ex)
+        pairs += pairs_of(cases, source)
+    return examples, pairs
+
+
+def write(output, stem, examples, pairs, manifest):
+    for name, rows in ((stem, examples), (f"pairs-{stem}", pairs)):
+        body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        (output / f"{name}.jsonl").write_text(body, encoding="utf-8")
+        manifest["files"][f"{name}.jsonl"] = hashlib.sha256(body.encode()).hexdigest()
+    manifest["counts"][stem] = {"examples": len(examples), "pairs": len(pairs),
+                                "pivotal": sum(bool(p["change"]) for p in pairs),
+                                "sources": dict(Counter(e["source"] for e in examples))}
+    print(output.name, stem, manifest["counts"][stem], flush=True)
+
+
+def halve(examples, pairs, rng):
+    """Half of the families of a synthetic split, with the pairs that stay whole."""
+    fams = sorted({e["family"] for e in examples})
+    keep = set(rng.sample(fams, len(fams) // 2))
+    examples = [e for e in examples if e["family"] in keep]
+    ids = {e["id"] for e in examples}
+    return examples, [p for p in pairs if p["a"] in ids and p["b"] in ids]
+
+
+def build(real, output, synth=None, mix=None, size=None, seed=911):
+    """`output` (real only) and, with `synth` and `mix`, the half-and-half folder. `size`: training examples of
+    each folder (default: as many as the synthetic training set, else 8,000); dev is a quarter of it."""
+    synth_rows = {}
+    if synth is not None:
+        synth_rows = {s: (read(synth / f"{s}.jsonl"), read(synth / f"pairs-{s}.jsonl")) for s in ("train", "dev")}
+        size = size or len(synth_rows["train"][0])
+    size = size or 8000
+    plans = [(output, 1.0)] + ([(mix, 0.5)] if mix is not None and synth is not None else [])
+    for folder, share in plans:
+        folder.mkdir(parents=True, exist_ok=True)
+        manifest = {"files": {}, "counts": {}, "size": size, "real_share": share, "seed": seed}
+        for name, total in (("train", size), ("dev", size // 4)):
+            rng = Random(f"lm-real/{seed}/{name}/{share}")
+            per_kind = max(1, round(total * share / (4 * len(KINDS))))  # four cells per family
+            examples, pairs = split_rows(real, name, per_kind, rng)
+            if share < 1:
+                more, more_pairs = halve(*synth_rows[name], rng)
+                examples, pairs = more + examples, more_pairs + pairs
+            write(folder, name, examples, pairs, manifest)
+        for source, kind_ in KINDS.items():
+            cases = read(Path(real) / kind_ / "test.jsonl")
+            write(folder, f"{source}-test", [example(c, source) for c in cases], pairs_of(cases, source), manifest)
+        (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+# --- the 2x2 summary of a real split ---------------------------------------------------------------
+
+def fam_rows(examples, got):
+    """Family rows in the form of evaluation.factorial.rows from {example id: {output: value}}."""
+    by = {}
+    for e in examples:
+        by.setdefault(e["family"], {})[e["variant"]] = e
+    out = []
+    for fam, cells in sorted(by.items()):
+        if set(cells) != set(CELLS):
+            continue
+        gold = {k: e["gold"][FIELD] for k, e in cells.items()}
+        pred = {k: got.get(e["id"], {}).get(FIELD) for k, e in cells.items()}
+        # statute cases carry the family's flag on C11 only; appeal cases on every cell
+        row = {"family": fam, "after": cells["C11"]["factorial"]["after_cutoff"], "level": 0,
+               "meta": cells["C00"].get("meta", {})}
+        for k in CELLS:
+            row[k] = pred[k] == gold[k]
+        for t in (0, 1):
+            changed = gold[f"C{t}1"] != gold[f"C{t}0"]
+            hit = int(pred[f"C{t}1"] == gold[f"C{t}1"])
+            row[f"revise_T{t}"] = (hit, 1) if changed else (0, 0)
+            row[f"preserve_T{t}"] = (0, 0) if changed else (hit, 1)
+        leak = [n["outputs"][FIELD] for n in cells["C11"]["negatives"] if n["method"] == "ignore_cutoff"]
+        if row["after"] and leak:
+            row["leaked"] = (int(pred["C11"] == leak[0]), 1)
+        out.append(row)
+    return out
+
+
+def groups(rows):
+    """Named subsets reported beside the whole split: reversed appeals, statutes whose two versions differ as shown."""
+    out = {}
+    if any(r["meta"].get("outcome_class") for r in rows):
+        out["reversed"] = [r for r in rows if r["meta"].get("outcome_class") == "reversed"]
+    if any("shown_text_differs" in r["meta"] for r in rows):
+        out["text_differs"] = [r for r in rows if r["meta"].get("shown_text_differs")]
+    return out
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--real", type=Path, default=Path("data/processed/real"))
+    p.add_argument("--synth", type=Path, default=Path("data/processed/lm"))
+    p.add_argument("--output", type=Path, default=Path("data/processed/lm-real"))
+    p.add_argument("--mix", type=Path, default=Path("data/processed/lm-mix"))
+    p.add_argument("--no-mix", action="store_true")
+    p.add_argument("--size", type=int, help="training examples per folder (default: the synthetic training set's)")
+    args = p.parse_args(argv)
+    synth = args.synth if (args.synth / "train.jsonl").exists() else None
+    if synth is None and not args.no_mix:
+        raise SystemExit(f"{args.synth} is missing: build it first (python -m sook.lm.data) or pass --no-mix")
+    build(args.real, args.output, None if args.no_mix else synth, None if args.no_mix else args.mix, args.size)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,6 @@
-# 47. 경쟁 방법과 평가 구성 계획 (2026-12-16, 확인 전)
+# 47. 경쟁 방법과 평가 구성 계획 (2026-12-16)
 
-코드에는 아직 반영하지 않았다. 사용자 확인 뒤 §4 순서로 구현한다.
+§4의 1–3번은 구현했다 (§6). 4–5번은 남아 있다.
 
 ## 1. TEMPO가 비교한 방식 (참고 틀)
 
@@ -81,8 +81,85 @@ TEMPO에 없는 것: 과제 보상만 쓴 GRPO, SFT 기준선. 우리는 둘 다
 
 일정: 1–3은 12/18까지 코드, 12/19–24 실행, 12/27 표·그림 동결.
 
-## 5. 확인이 필요한 결정
+## 5. 결정 (12/16)
 
-- `ctxdec`를 넣을지. 가정이 강해서 부록으로 미룰 수 있다.
-- 공개 벤치마크에 MHEB (Asai et al.)를 더할지.
-- 표 2에 API 모델(학습 없음)을 함께 둘지, 따로 둘지.
+- `ctxdec`: 부록.
+- MHEB: 본문에서 제외하고 인용만 한다. 시간이 남으면 부록.
+- API 모델: 표 2와 따로, 표 1(왜 학습이 필요한가)에 둔다. 우선 `openai/gpt-oss-120b`, `anthropic/claude-sonnet-5`.
+
+본문 표
+| 표 | 질문 | 행 | 열 |
+|---|---|---|---|
+| 1 | 큰 모델과 프롬프트로 풀리는가 | API 모델 2개 + 학습 전 8B 2개 × (기본, recall, cutoff-meta, s2a, audit, view) | JTD f-test, statute, appeal |
+| 2 | 어떤 학습이 돕는가 | SFT, DPO, GRPO, RLCR, TCFT식, TEMPO식, 우리, oracle | JTD IID·OOD, statute, appeal × 모델 2개 |
+| 3 | 다른 능력을 해치지 않는가 | base, cad+, dpo, tcft-mix, grpo-tempo, 우리 | ExAnte, Belief-R, ALTER |
+| 4 | 실데이터로도 성립하는가 | 합성 / 실데이터 / 둘 다 | JTD, statute, appeal |
+
+## 6. 구현 (12/16)
+
+### 6.1 SOOK-Real 학습 형식 (`src/sook/lm/real.py`)
+- 실제 사례를 JTD와 같은 답 형식으로 옮긴다: `{"versions": {"A": "v1"}, "decisions": {}}` (appeal은 `stands` / `set_aside`). 학습 목적 함수, 채점, 2×2 요약을 그대로 쓴다.
+- `python -m sook.lm.real`이 두 폴더를 만든다. 학습 예제 수는 합성 학습 세트(4,800)와 같다.
+  - `data/processed/lm-real`: 실데이터만 (statute 600 family + appeal 600 family).
+  - `data/processed/lm-mix`: 합성 family 절반 + 실데이터 절반.
+  - 두 폴더 모두 시험 세트 `rs-test` (4,292), `ra-test` (4,788)를 갖는다.
+- 해시(기계 간 비교용): lm-real `7fc9693af1c7`, lm-mix `26689efce95b`.
+- scope-then-answer: 늦은 기록을 뺀 글을 빌드 스크립트와 같은 방식으로 다시 만든다. 43,648건 전부에서 다시 만든 글이 원문과 같다.
+- 주의: appeal 원자료의 `late_records`는 기준일이 없는 C01에도 R2를 적는다. scope 정답은 기준일이 있을 때만 날짜로 계산한다.
+- 실데이터나 혼합 데이터에는 v2 세계가 400개보다 적다. `view-cut-bal`의 scope 전용 행은 다른 기준일 세계로 400개까지 채운다. 합성 데이터에서는 동작이 바뀌지 않는다.
+
+### 6.2 평가 모드 (`src/sook/lm/evaluate.py`)
+| 모드 | 호출 수 | 내용 |
+|---|---|---|
+| `cutoff-meta` | 1 | "기준일 뒤 일은 일어나지 않았다고 가정"하는 문단을 붙인다 |
+| `s2a` | 2 | 모델이 사례를 자유롭게 다시 쓰고 답한다. `late_kept`, `lost`로 다시 쓰기 오류를 센다 |
+| `audit` | 1–3 | 답과 근거 id → 근거 중 기준일 뒤 기록 판정 → 걸리면 다시 생성. `calls_per_case`를 남긴다 |
+
+### 6.3 `grpo-tempo` (`src/sook/lm/train.py`)
+- TEMPO 식 2–4의 모드 관문을 따른다: 한 묶음(group)에서 표본 하나라도 누출하면 모든 표본의 보상이 exp(−0.5·누출 출력 수)이고, 아니면 `grpo`의 정답 보상이다.
+- 원 논문과 다른 점: 누출은 resolver로 정확히 센다(LLM 판정기 없음). 묶음 크기 4, LoRA rank 17, step 100은 우리 `grpo`와 같다(원 논문 12, 32, 약 70–210). coverage 등 품질 관문은 없다. 표에는 "TEMPO-style"로 적는다.
+
+### 6.4 실행
+
+HPC (돌고 있는 작업이 없을 때)
+```sh
+cd ~/sumin_data/sook && git pull
+mkdir -p data/processed/real && unzip -o SOOK-Real-v0.zip -d data/processed/real
+PYTHONPATH=$PWD/src:$PWD ./.venv-lm/bin/python -m unittest tests.test_real_lm tests.test_view
+STAGES=realdata sh experiments/lm/run.sh          # 해시 두 줄이 6.1과 같은지 확인
+# 표 2: TEMPO식 (grpo-s777이 이미 있으면 건너뛴다)
+STAGES="train eval" SEEDS=777 CONDS="grpo grpo-tempo" SFT0=no sh experiments/lm/run.sh
+# 표 2 실데이터 열: 합성으로 학습한 기존 어댑터
+STAGES=realeval REAL_RUNS="base cad+-s777 dpo-s777 grpo-tempo-s777 tcft-mix-s777 view-cut-bal-s777" sh experiments/lm/run.sh
+# 표 4: 실데이터만, 둘 다
+TRAIN_DATA=real STAGES="train eval realeval" SEEDS=777 CONDS="cad+ view-cut-bal" SFT0=no \
+    REAL_RUNS="cad+-s777 view-cut-bal-s777" sh experiments/lm/run.sh
+TRAIN_DATA=mix STAGES="train eval realeval" SEEDS=777 CONDS="cad+ view-cut-bal" SFT0=no \
+    REAL_RUNS="cad+-s777 view-cut-bal-s777" sh experiments/lm/run.sh
+# 표 1의 8B 행: 학습 전 모델의 프롬프트 방법
+STAGES=realeval REAL_RUNS=base REAL_MODES="recall cutoff-meta s2a audit view" sh experiments/lm/run.sh
+python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval-real/* --split rs-test
+python3 scripts/factorial_cells.py experiments/runs/lm-Qwen3-8B/eval-real/* --split ra-test
+```
+
+연구실 서버 (표 1; 키는 셸에서만 export)
+```sh
+cd /home/infonet/sumin/sook && git pull
+mkdir -p data/processed/real && unzip -o SOOK-Real-v0.zip -d data/processed/real
+export PY_EVAL=$(command -v python3)
+STAGES="data realdata" sh experiments/lm/run.sh
+M="openai/gpt-oss-120b anthropic/claude-sonnet-5"
+# 합성 시험 세트
+API_MODELS="$M" API_MAIN=no API_MODES="answer recall cutoff-meta s2a audit view" API_MODE_SPLITS="f-test" \
+    STAGES=api sh experiments/lm/run.sh
+# 실데이터 시험 세트 (split당 300 family = 1,200건)
+API_MODELS="$M" API_MAIN=no API_TAG=real API_DATA=data/processed/lm-real API_MODE_SPLITS="rs-test ra-test" \
+    API_LIMIT=300 API_MODES="answer recall cutoff-meta s2a audit view" STAGES=api sh experiments/lm/run.sh
+```
+- 먼저 `python scripts/api_cost.py --model <id>`로 값을 확인한다. `s2a`는 사례 전체를 다시 쓰게 해서 출력 토큰이 가장 많다.
+- 모델 ID가 OpenRouter에 그대로 있는지는 확인하지 못했다. 없으면 첫 요청에서 오류가 난다.
+
+### 6.5 확인하지 못한 것
+- 이 작업공간에는 GPU가 없어 학습 경로(`grpo-tempo`의 보상 관문, 실데이터로 하는 `view-cut-bal`·`tcft`)는 단위 테스트와 import만 통과했다. HPC 첫 실행에서 몇 step 로그를 본다.
+- `tcft`의 실데이터용 비평 프롬프트는 구현했지만 테스트가 없다.
+- 실데이터 프롬프트(영문 지시문 + 한국어 사례)는 모델에 돌려 본 적이 없다.

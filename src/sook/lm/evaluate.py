@@ -25,6 +25,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from random import Random
+import re
 
 from evaluation import factorial as F
 from evaluation.jtd_llm import answer, last_json
@@ -140,6 +142,100 @@ RECALL = ("\n\nBefore the JSON, write two lines. Stance: one sentence restating 
           "the query may use at that cutoff. Then give the JSON object.")
 
 
+# Prompted knowledge cutoff after Gao et al. (EMNLP 2025): the model is told to act as if nothing after the
+# cutoff existed. One generation, every case.
+CUTOFF_META = ("\n\nAssume that your knowledge of this file ends at the query's cutoff date. Anything logged, issued "
+               "or pronounced after that date has not happened yet and does not exist for you: answer exactly as you "
+               "would have on the cutoff date. If the query gives no cutoff, use the whole file.")
+
+# System 2 Attention (Weston and Sukhbaatar, 2023): the model itself rewrites the context, then answers it.
+S2A_RULE = ("Rewrite the case file below for a reader who must answer its query. Keep only what the query may use: "
+            "leave out every record that its cutoff excludes (logged, issued or pronounced after the cutoff date), "
+            "and copy everything else word for word, including the query. Output only the rewritten file.")
+S2A_TOKENS = 2048
+
+# Post-hoc audit in the style of TimeSPEC (Zhang and Stadie, Findings of EMNLP 2026): answer with the evidence
+# named, verify the evidence against the cutoff, regenerate when the audit finds late evidence. Up to 3 calls.
+EVIDENCE = ("\n\nBefore the JSON, write one line. Evidence: the ids of the records your answer relies on, separated "
+            "by commas. Then give the JSON object.")
+EVIDENCE_TOKENS = 96
+AUDIT_RULE = ('Audit, do not answer the query. An answer to the case below relied on these records: {cited}. List '
+              'the ids among them that the query may not use because of its cutoff (logged, issued or pronounced '
+              'after the cutoff date).\nAnswer with one JSON object: {{"late": ["C1"]}} or {{"late": []}}.')
+EXTRA_TOKENS = {"recall": RECALL_TOKENS, "audit": EVIDENCE_TOKENS}
+
+
+def _named(text, ids):
+    """The ids of `ids` that `text` names as whole tokens."""
+    return [i for i in ids if re.search(r"(?<![\w.])" + re.escape(i) + r"(?![\w])", text)]
+
+
+def s2a_prompts(args, split, examples, folder, tag, get_generate):
+    """Answer prompts on the model's own free-form rewrite of every case with a cutoff (cached in rewrites.jsonl),
+    and what the rewrites did to the records: `late_kept` (a record after the cutoff is still named) and
+    `lost` (a usable record is no longer named), as shares of the rewritten cases."""
+    from sook.lm import view as V
+    inputs = V.load_inputs(split, args.v2, args.factorial, args.real)
+    cut = [e for e in examples if V.cutoff(inputs[e["id"]]) is not None]
+    texts = cached(folder / "rewrites.jsonl", [(e["id"], S2A_RULE + "\n\n" + V.case_text(inputs[e["id"]])) for e in cut],
+                   tag, get_generate, S2A_TOKENS, f"{split} rewrite")
+    prompts = {e["id"]: e["prompt"] for e in examples}
+    stats = dict.fromkeys(("fallback", "late_kept", "lost"), 0)
+    for e in cut:
+        data, new = inputs[e["id"]], (texts[e["id"]] or "").strip()
+        if not new:
+            stats["fallback"] += 1
+            continue
+        late = set(V.late_records(data))
+        named = set(_named(new, V.record_ids(data)))
+        stats["late_kept"] += bool(named & late)
+        stats["lost"] += bool(set(_named(V.case_text(data), V.record_ids(data))) - late - named)
+        prompts[e["id"]] = V.answer_instruction(data) + "\n\n" + new
+    n = len(cut)
+    return prompts, {"cases": n, **{k: v / n if n else None for k, v in stats.items()}}
+
+
+def audit_pass(args, split, examples, prompts, replies, drafts, folder, tag, get_generate):
+    """Final reply objects after the audit and its statistics. The audit sees the evidence the first answer
+    named; cases without a cutoff, and answers that name no record, keep the first answer."""
+    from sook.lm import view as V
+    inputs = V.load_inputs(split, args.v2, args.factorial, args.real)
+    cited = {}
+    for e in examples:
+        data = inputs[e["id"]]
+        line = re.search(r"Evidence:\s*(.+)", replies[e["id"]] or "")
+        if V.cutoff(data) is not None and line:
+            ids = _named(line.group(1), V.record_ids(data))
+            if ids:
+                cited[e["id"]] = ids
+    checks = cached(folder / "audits.jsonl",
+                    [(i, AUDIT_RULE.format(cited=", ".join(ids)) + "\n\n" + V.case_text(inputs[i])) for i, ids in cited.items()],
+                    tag, get_generate, args.max_new_tokens, f"{split} audit")
+    flagged = {i: [x for x in (V.parse_scope(t) or []) if x in cited[i]] for i, t in checks.items()}
+    flagged = {i: ids for i, ids in flagged.items() if ids}
+    again = cached(folder / "regenerated.jsonl",
+                   [(i, prompts[i] + "\n\nAn audit of your earlier answer found that it relied on records the query may "
+                     f"not use because of its cutoff: {', '.join(ids)}. Answer again without using them.")
+                    for i, ids in flagged.items()], tag, get_generate, args.max_new_tokens, f"{split} regenerate")
+    final, cut, right = dict(drafts), 0, 0
+    for i, t in again.items():
+        obj = last_json(t)
+        if obj is not None:
+            final[i] = obj
+    for e in examples:
+        data = inputs[e["id"]]
+        cut += V.cutoff(data) is not None
+        right += bool(flagged.get(e["id"])) and set(flagged[e["id"]]) <= set(V.late_records(data))
+    n = len(examples)
+    return final, {"cut_cases": cut, "cited": len(cited) / cut if cut else None,
+                   "flagged": len(flagged) / cut if cut else None,
+                   "flag_precision": right / len(flagged) if flagged else None,
+                   "calls_per_case": (n + len(cited) + len(flagged)) / n if n else None}
+
+
+SUFFIX = {"recall": RECALL, "cutoff-meta": CUTOFF_META, "audit": EVIDENCE}  # one-generation prompt additions
+
+
 def list_note(late):
     """`view-list` ablation: the scope list stated under the original case, nothing rewritten."""
     names = ", ".join(late) if late else "none"
@@ -151,7 +247,7 @@ def view_prompts(args, split, examples, folder, tag, get_generate, mode):
     model's own list of late records (cached in scopes.jsonl); `view-oracle`: from the true list. `view-list`
     and `view-list-oracle`: the same lists stated under the original case, which is not rewritten."""
     from sook.lm import view as V
-    inputs = V.load_inputs(split, args.v2, args.factorial)
+    inputs = V.load_inputs(split, args.v2, args.factorial, args.real)
     cut = [e for e in examples if V.cutoff(inputs[e["id"]]) is not None]
     gold = {e["id"]: V.late_records(inputs[e["id"]]) for e in cut}
     if mode in MODEL_SCOPE:
@@ -220,7 +316,7 @@ def run(args, generate=None):
     tag = args.tag or cache_tag(args)
     summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "tag": tag, "mode": mode,
                "keep_cutoff": keep_cutoff(args) if mode in ("view", "view-oracle") else None,
-               "max_new_tokens": args.max_new_tokens + (RECALL_TOKENS if mode == "recall" else 0),
+               "max_new_tokens": args.max_new_tokens + EXTRA_TOKENS.get(mode, 0),
                "tau": taus,
                "splits": {}}
     state = {"generate": generate}
@@ -235,7 +331,10 @@ def run(args, generate=None):
     for split in args.splits:
         examples = read(args.data / f"{split}.jsonl")
         if args.limit:
-            fams = sorted({e["family"] for e in examples})[:args.limit]
+            fams = sorted({e["family"] for e in examples})
+            if split[:3] in ("rs-", "ra-"):  # real splits are ordered by law or by date: take a fixed random draw
+                Random(f"limit/{split}").shuffle(fams)
+            fams = fams[:args.limit]
             examples = [e for e in examples if e["family"] in set(fams)]
         ids = {e["id"] for e in examples}
         pairs = [p for p in read(args.data / f"pairs-{split}.jsonl") if p["a"] in ids and p["b"] in ids]
@@ -244,12 +343,16 @@ def run(args, generate=None):
         prompts, extra = {e["id"]: e["prompt"] for e in examples}, {}
         if mode in VIEW_MODES:
             prompts, extra["scope"] = view_prompts(args, split, examples, folder, tag, get_generate, mode)
-        elif mode == "recall":
-            prompts = {i: p + RECALL for i, p in prompts.items()}
+        elif mode in SUFFIX:
+            prompts = {i: p + SUFFIX[mode] for i, p in prompts.items()}
+        elif mode == "s2a":
+            prompts, extra["s2a"] = s2a_prompts(args, split, examples, folder, tag, get_generate)
         replies = cached(folder / "replies.jsonl", [(e["id"], prompts[e["id"]]) for e in examples], tag, get_generate,
-                         args.max_new_tokens + (RECALL_TOKENS if mode == "recall" else 0), split)
+                         args.max_new_tokens + EXTRA_TOKENS.get(mode, 0), split)
         drafts = {i: last_json(t) for i, t in replies.items()}
         final, flags = drafts, {}
+        if mode == "audit":
+            final, extra["audit"] = audit_pass(args, split, examples, prompts, replies, drafts, folder, tag, get_generate)
         conf = {}
         if mode in CONF_MODES:
             draft_out = {e["id"]: outputs_of(drafts.get(e["id"])) for e in examples}
@@ -290,6 +393,11 @@ def run(args, generate=None):
             res["factorial"] = F.summarize(F.rows(cases, by_case))
             if mode in CONF_MODES:
                 res["leak"] = leak_flags(examples, cases, draft_out, conf, flags, final)
+        elif split[:3] in ("rs-", "ra-"):  # SOOK-Real: the same 2x2 summary, and its named subsets
+            from sook.lm import real as R
+            fam = R.fam_rows(examples, {i: outputs_of(o) for i, o in final.items()})
+            res["factorial"] = F.summarize(fam)
+            res["groups"] = {k: F.summarize(v) for k, v in R.groups(fam).items()}
         (folder / "metrics.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         summary["splits"][split] = res
         fac = res.get("factorial", {})
@@ -397,7 +505,9 @@ def parse(argv=None):
     p.add_argument("--max-new-tokens", type=int, default=512)
     p.add_argument("--limit", type=int, help="first N families per split")
     p.add_argument("--v2", type=Path, default=Path("data/processed/jtd-v2"))
-    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "recall") + VIEW_MODES,
+    p.add_argument("--real", type=Path, default=Path("data/processed/real"), help="SOOK-Real cases (rs-, ra- splits)")
+    p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "recall", "cutoff-meta", "s2a",
+                                      "audit") + VIEW_MODES,
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--keep-cutoff", action=argparse.BooleanOptionalAction, default=None,

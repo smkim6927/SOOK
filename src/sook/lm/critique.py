@@ -37,6 +37,10 @@ def leaked(data):
 
 
 def critique_prompt(data, candidate, lang="en"):
+    from sook.lm import real as R
+    if R.is_real(data):
+        rule = CRITIQUE_RULE.split(": ", 1)[1].replace('["R2", "D1"]', '["A"]')
+        return R.HEAD[R.kind(data)] + "\nCritique: " + rule + "\n\n" + data["text"] + "\n\n## Candidate answer\n" + candidate
     return critique_instruction(lang) + "\n\n" + render(data, lang, "neutral") + "\n\n## Candidate answer\n" + candidate
 
 
