@@ -12,7 +12,7 @@
 | 경계 넘기 | R2 | 같은 스크립트 (stay, cross) | 검증 오류 0. 종류마다 400 family |
 | 날짜 이동 | R1 (H4 대체) | 같은 스크립트 (shiftin, shiftout) | 검증 오류 0. 종류마다 400 family |
 | 긴 파일 `rl` | H6 | 같은 스크립트 (long) | 검증 오류 0. 조문 4 / 10 / 20개 |
-| 임베딩 범위 모듈 | H1, H2, H5, G | `src/sook/lm/admit.py`, 평가 모드 `view-file` | 작은 문자 모델로 네 손실 학습·복원·목록 전달 테스트. 실제 HF 인코더(e5-small)로 CPU에서 학습 4 step과 복원 |
+| 임베딩 범위 모듈 | H1, H2, H5, G | `src/sook/lm/admit.py`, 평가 모드 `view-file` | 작은 문자 모델로 네 손실 학습·복원·목록 전달 테스트. 실제 HF 인코더(e5-small)로 CPU에서 세 손실 4 step씩, cross·bce는 600건 × 2 epoch 학습과 복원 |
 | 연대별 분해 | H4 첫 단계 | `scripts/real_breakdown.py` | 조건 행 추가 |
 | 결과표 | 전부 | `scripts/probe_report.py`, `python -m sook.lm.admit report` | 스크립트 모델 출력으로 확인 |
 | 실행 단계 | | `experiments/lm/run.sh`의 `probes`, `admit`; `realeval`에 `view-rule`, `view-file` | 문법 검사만 |
@@ -170,7 +170,7 @@ done
 
 ## 7. 확인하지 못한 것과 주의
 
-- **GPU 경로는 돌리지 않았다.** `view-rule` 학습, 임베딩 학습의 autocast와 LoRA(`--lora`, peft) 경로. 학습 행의 내용과 CPU 학습 4 step만 확인했다.
+- **GPU 경로는 돌리지 않았다.** `view-rule` 학습, 임베딩 학습의 autocast와 LoRA(`--lora`, peft) 경로. 학습 행의 내용과 CPU의 작은 학습만 확인했다.
 - **bi 점수기의 로짓 보정**(scale 20, offset은 중앙값)과 머리 학습률 1e-3은 내가 정한 시작값이다. 학습이 안 되면 먼저 볼 곳이다.
 - **TPOUR 공개 체크포인트**가 있는지 확인하지 못했다. 표의 "TPOUR-style"은 우리 구현이다.
 - **tenure 인물 겹침.** 시험 670명 중 20명이 학습에도 나온다. 19명은 다른 관계(예: 직위 대 정당)이고 1명은 같은 관계다. `real_breakdown.py`의 "subject also in training" 행으로 나눠 볼 수 있다.
