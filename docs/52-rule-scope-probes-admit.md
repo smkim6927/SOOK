@@ -70,6 +70,7 @@ joint: {"A": {"until": "1990-01-13", "by": "promulgated", "through": false}, "B"
 - 지표: AUROC(허용 대 제외), 파일 안 AUROC, 경계 쌍(가장 오래된 허용 기록 > 한계 직후의 제외 기록), top-1, 한계까지의 거리별 평균 점수, dev 문턱에서의 집합 일치·정밀도·재현율. "아무것도 빼지 않을 때의 집합 일치"를 옆에 적는다(제외 기록이 없는 사례가 많아 기준선이 높다).
 - `trpo`는 TPOUR의 재현이 아니다. momentum 인코더와 negative queue 대신 고정된 초기 인코더와 같은 파일의 기록을 쓴다. 논문에는 "TPOUR-style"로 적는다.
 - 인코더별 pooling과 접두어는 모델 카드 방식으로 자동 설정한다(e5, Qwen3-Embedding, bge-m3).
+- 학습 한 step에는 파일당 기록을 최대 8개만 넣는다(`--max-records`. 제외 기록과 적용 기록은 항상 포함). 큰 인코더(Qwen3-Embedding-0.6B)를 학습할 때는 `ADMIT_ARGS="--batch 8"`부터 시작한다. 평가는 모든 기록을 쓴다.
 
 ### 예비 결과 (이 작업공간, CPU, 학습 없음, split당 200건. 논문 수치 아님)
 

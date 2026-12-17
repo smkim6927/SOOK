@@ -337,13 +337,24 @@ def score(scorer, items, batch=32, queries=None):
 
 # --- training ---------------------------------------------------------------------------------------
 
+def trim(it, k, rng):
+    """`it` with at most k records for a training step: the excluded ones and the one that applies first, then a
+    random draw of the rest (long histories would otherwise set the memory of a step)."""
+    if not k or len(it["records"]) <= k:
+        return it
+    must = [r["id"] for r in it["records"] if not r["usable"] or r["applies"]][:k]
+    rest = [r["id"] for r in it["records"] if r["usable"] and not r["applies"]]
+    keep = set(must) | set(rng.sample(rest, min(len(rest), k - len(must))))
+    return dict(it, records=[r for r in it["records"] if r["id"] in keep])
+
+
 def preference(pos, neg, ref_pos, ref_neg, beta):
     import torch
     return -torch.nn.functional.logsigmoid(beta * ((pos - neg) - (ref_pos - ref_neg))).mean()
 
 
 def batch_loss(scorer, part, args, reference, stays):
-    """The loss of a batch of items (see the module text); `reference`: frozen initial scores per item id."""
+    """The loss of a batch of items (see the module text); `reference`: {item id: {record id: frozen initial score}}."""
     import torch
     F = torch.nn.functional
     docs = [r["text"] for it in part for r in it["records"]]
@@ -352,7 +363,7 @@ def batch_loss(scorer, part, args, reference, stays):
     sharp = 1 / args.temperature if scorer.kind == "bi" else 1.0  # a cosine is sharpened as in contrastive training
     dev = s.device
     usable = torch.tensor([float(r["usable"]) for it in part for r in it["records"]], device=dev)
-    ref = torch.tensor([x for it in part for x in reference[it["id"]]], device=dev) if reference else None
+    ref = torch.tensor([reference[it["id"]][r["id"]] for it in part for r in it["records"]], device=dev) if reference else None
     own = torch.tensor(owner, device=dev)
     same = own[:, None] == own[None, :]
     logs = {}
@@ -402,8 +413,10 @@ def train(args):
     items = load(args.train, args.real, args.limit, args.seed)
     dev = load(args.dev, args.real, args.dev_limit, args.seed)
     scorer = build(args)
-    reference = dict(zip((it["id"] for it in items), score(scorer, items, args.batch), strict=True)) \
-        if args.loss in ("trpo", "bce+pref") else None
+    reference = None
+    if args.loss in ("trpo", "bce+pref"):
+        reference = {it["id"]: {r["id"]: x for r, x in zip(it["records"], sc, strict=True)}
+                     for it, sc in zip(items, score(scorer, items, args.batch), strict=True)}
     stays = {}
     if args.loss == "bce+cons":
         cases = {i: c for split in args.train for i, c in R.load_inputs(split, args.real).items()}
@@ -425,7 +438,7 @@ def train(args):
         scorer.train()
         seen = defaultdict(list)
         for start in range(0, len(order), args.batch):
-            part = [items[i] for i in order[start:start + args.batch]]
+            part = [trim(items[i], args.max_records, rng) for i in order[start:start + args.batch]]
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=amp):
                 loss, logs = batch_loss(scorer, part, args, reference, stays)
             if loss is not None:
@@ -545,6 +558,7 @@ def parse(argv=None):
     t.add_argument("--head-lr", type=float, default=1e-3, help="learning rate of the scale, offset and head")
     t.add_argument("--warmup", type=int, default=100)
     t.add_argument("--max-steps", type=int)
+    t.add_argument("--max-records", type=int, default=8, help="records of a file in one training step (0: all)")
     t.add_argument("--lam", type=float, default=0.925, help="trpo: weight of InfoNCE (TPOUR: 0.925)")
     t.add_argument("--beta", type=float, default=0.3, help="preference sharpness")
     t.add_argument("--temperature", type=float, default=0.05)

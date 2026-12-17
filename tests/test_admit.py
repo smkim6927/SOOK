@@ -59,6 +59,13 @@ class ItemTests(unittest.TestCase):
             self.assertTrue(dates[1] <= moved < dates[2] and moved != after["cutoff"], moved)
         self.assertIsNone(A.stay_query(dict(after, task="facts", late_records=[]), Random(0)))
 
+    def test_trim_keeps_the_excluded_record_and_the_one_that_applies(self):
+        it = A.item("x", families(2)[1][3])
+        for seed in range(5):
+            self.assertEqual([r["id"] for r in A.trim(it, 2, Random(seed))["records"]], ["v2", "v3"])
+        self.assertIs(A.trim(it, 0, Random(0)), it)
+        self.assertIs(A.trim(it, 3, Random(0)), it)
+
     def test_metrics(self):
         self.assertEqual(A.auroc([3, 2], [1, 0]), 1.0)
         self.assertEqual(A.auroc([1, 0], [3, 2]), 0.0)
