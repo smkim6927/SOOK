@@ -20,10 +20,11 @@ import hashlib
 import json
 from pathlib import Path
 from random import Random
+import re
 
 FIELD = "A"
 KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts", "rj": "joint", "rt": "tenure", "rk": "koleg",
-         "ms": "multi_statute", "mt": "multi_tenure"}
+         "ms": "multi_statute", "mt": "multi_tenure", "rr": "role"}
 V0 = ("rs", "ra")  # SOOK-Real v0 (docs/46)
 V1 = V0 + ("rc", "rf")  # + courts' version citations (docs/48)
 V2 = V1 + ("rj", "rt")  # + several citations per judgment, and TimeQA facts (docs/49)
@@ -89,6 +90,15 @@ HEAD["multi_tenure"] = (
     "applies at a time is the latest one that starts at or before it, among the records the file may use. If the "
     "file says to use only records that start by a cutoff, records that start later do not exist for any of the "
     "questions.")
+# role (docs/52): a statute article whose cutoff names either date of a record; built in twin families that differ
+# in that word only (scripts/build_real_probes.py)
+HEAD["role"] = (
+    "You are given one article of a Korean statute and its recorded versions (v1, v2, ...), each with its "
+    "promulgation date (공포) and its effective date (시행). The version that applies on a date is the latest one in "
+    "force on that date among the records the query may use. If the query says to use only records promulgated "
+    "(공포) by a cutoff date, versions promulgated after that date do not exist for it. If it says to use only "
+    "records in force (시행) by a cutoff date, versions that took effect after that date do not exist for it.")
+ANSWER["role"] = ANSWER["statute"]
 for _k, _ids in (("multi_statute", ("v2", "v1")), ("multi_tenure", ("F2", "F1"))):
     ANSWER[_k] = ('Answer every question in one JSON object: a record by its id, a count by its number, and "none" '
                   f'where there is no such record: {{"versions": {{"A": "{_ids[0]}", "B": "{_ids[1]}", "C": "2", '
@@ -103,7 +113,9 @@ SCOPE_WORDS = {"statute": dict(dated="promulgated (공포)", example='{"late": [
                "appeal": dict(dated="pronounced (선고)", example='{"late": ["R2"]}'),
                "tenure": dict(dated="that start", example='{"late": ["F3"]}'),
                "koleg": dict(dated="that took effect (시행)", example='{"late": ["v3"]}')}
-SCOPE_WORDS |= {"multi_statute": SCOPE_WORDS["statute"], "multi_tenure": SCOPE_WORDS["tenure"]}
+SCOPE_WORDS |= {"multi_statute": SCOPE_WORDS["statute"], "multi_tenure": SCOPE_WORDS["tenure"],
+                "role": dict(dated="promulgated (공포) or put in force (시행), whichever date the query names,",
+                             example='{"late": ["v3"]}')}
 # v1 kinds: the constraint is not a stated date, so each has its own wording (the v0 wording above is frozen: runs
 # trained on it exist)
 SCOPE_V1 = {
@@ -122,6 +134,40 @@ SCOPE_V1 = {
 }
 SCOPE_TAIL = '\nAnswer with one JSON object holding ids as written in the file: {"late": ["v3"]} or {"late": []}.'
 SCOPE_TAILS = {"joint": SCOPE_TAIL.replace('"v3"', '"A3"')}  # an example id of the kind's own
+# Scope as a rule (docs/52): the model states the limit the constraint sets, and a program compares it with the
+# dates of the records. BY: per kind, the record dates a rule may name and the field that holds each. A kind that
+# is not here (facts: the date has to be inferred from the account of the case) keeps the list.
+_LAW = {"promulgated": "promulgated", "effective": "effective"}
+BY = {"statute": _LAW, "multi_statute": _LAW, "cited": _LAW, "joint": _LAW, "role": _LAW,
+      "appeal": {"pronounced": "date"}, "tenure": {"start": "start"}, "multi_tenure": {"start": "start"},
+      "koleg": {"effective": "start"}}
+RULE = ('Scope: do not answer yet, and do not name the record that applies. State the limit that {source} sets on the '
+        'records that may be used, as one JSON object. "until" is the limit date, written as {form}. "by" names the '
+        'date of a record that is compared with it: {bys}. "through" is true when a record dated on the limit date '
+        'itself may be used, and false when only records dated before it may. If {source} sets no limit, "until" is '
+        'null.\nAnswer with one JSON object: {example} or {{"until": null}}.')
+_LAW_BYS = '"promulgated" (공포) or "effective" (시행)'
+RULE_WORDS = {
+    "statute": dict(source="the query", form="YYYY-MM-DD", bys=_LAW_BYS,
+                    example='{"until": "2015-03-27", "by": "promulgated", "through": true}'),
+    "appeal": dict(source="the query", form="YYYY-MM-DD", bys='"pronounced" (선고)',
+                   example='{"until": "2019-05-30", "by": "pronounced", "through": true}'),
+    "tenure": dict(source="the query", form="YYYY", bys='"start"',
+                   example='{"until": "1987", "by": "start", "through": true}'),
+    "koleg": dict(source="the query", form="YYYY-MM-DD", bys='"effective" (시행)',
+                  example='{"until": "2015-03-27", "by": "effective", "through": true}'),
+    "cited": dict(source="the citation", form="YYYY-MM-DD", bys=_LAW_BYS,
+                  example='{"until": "2007-12-21", "by": "promulgated", "through": false}'),
+}
+RULE_WORDS |= {"role": RULE_WORDS["statute"], "multi_statute": RULE_WORDS["statute"] | {"source": "the file"},
+               "multi_tenure": RULE_WORDS["tenure"] | {"source": "the file"}}
+RULE_JOINT = ('Scope: do not answer yet, and do not name the versions the citations denote. For each article, state the '
+              'limit its citation sets on the records of that article, as one JSON object with one entry per article. '
+              '"until" is the limit date, written as YYYY-MM-DD. "by" names the date of a record that is compared with '
+              f'it: {_LAW_BYS}. "through" is true when a record dated on the limit date itself may be used, and false '
+              'when only records dated before it may. For an article whose citation sets no limit, "until" is null.\n'
+              'Answer with one JSON object: {"A": {"until": "2007-12-21", "by": "promulgated", "through": false}, '
+              '"B": {"until": null}}.')
 
 
 def real_split(split):
@@ -141,8 +187,10 @@ def instruction(data):
     return HEAD[kind(data)] + "\n" + ANSWER[kind(data)]
 
 
-def scope_instruction(data):
+def scope_instruction(data, style="list"):
     k = kind(data)
+    if style == "rule" and k in BY:
+        return HEAD[k] + "\n" + (RULE_JOINT if k == "joint" else RULE.format(**RULE_WORDS[k]))
     return HEAD[k] + "\n" + (SCOPE_V1[k] + SCOPE_TAILS.get(k, SCOPE_TAIL) if k in SCOPE_V1 else SCOPE.format(**SCOPE_WORDS[k]))
 
 
@@ -207,12 +255,12 @@ def text(data, records=None, cutoff=False):
                 lines.append(f"사건 내용: {data['facts']}")
             lines.append("이 판결에서 이 조문에 적용되는 판본은?")
         return "\n".join(lines)
-    if kind(data) == "statute":
+    if kind(data) in ("statute", "role"):
         lines = [f"조문: {data['article']}", "기록:"]
         lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}" for r in records]
         lines.append(f"{data['target']}에 적용되는 판본은?")
         if cutoff:
-            lines.append(f"{cutoff}까지 공포된 기록만 사용한다.")
+            lines.append(f"{cutoff}까지 {'시행' if data.get('basis') == 'effective' else '공포'}된 기록만 사용한다.")
         return "\n".join(lines)
     lines = [f"{r['id']}: {r['text']}" for r in records]
     if data["case_name"]:
@@ -234,7 +282,88 @@ def late_records(data):
     if kind(data) in ("cited", "facts", "joint"):  # the court fixed the version: every record after it is excluded
         return list(data["late_records"])
     when = {"statute": "promulgated", "multi_statute": "promulgated", "appeal": "date"}.get(kind(data), "start")
+    if kind(data) == "role":
+        when = data["basis"]
     return [r["id"] for r in data["records"] if r[when] > data["cutoff"]]
+
+
+def scope_rule(data):
+    """The limit the case's constraint sets, as the scope step of style `rule` states it: {"until", "by",
+    "through"} ({"until": None} without a constraint), one per article for the joint task; None for a kind whose
+    limit is not a stated date."""
+    k = kind(data)
+    if k not in BY:
+        return None
+    if k == "joint":
+        on = data["cutoff"] is not None
+        return {a["field"]: {"until": a["cutoff"], "by": "promulgated", "through": False} if on and a["marked"]
+                else {"until": None} for a in data["articles"]}
+    if data["cutoff"] is None:
+        return {"until": None}
+    if k == "cited":  # as it stood before the amendment of that date
+        return {"until": data["cutoff"], "by": "promulgated", "through": False}
+    by = data.get("basis") or {"appeal": "pronounced", "koleg": "effective"}.get(k) or next(iter(BY[k]))
+    return {"until": data["cutoff"], "by": by, "through": True}
+
+
+def stamp(value):
+    """(year[, month[, day]]) of a date written 2010-01-13, 2010. 1. 13. or 2010; None when it is not one."""
+    nums = re.findall(r"\d+", value) if isinstance(value, str) else []
+    if not nums or len(nums[0]) != 4 or len(nums) > 3:
+        return None
+    return tuple(int(n) for n in nums)
+
+
+def read_rule(obj, data):
+    """A reply's rule in the form of scope_rule, dates as stamps; None when it is not a rule for this kind."""
+    k = kind(data)
+
+    def one(r):
+        if not isinstance(r, dict) or "until" not in r:
+            return None
+        if r["until"] is None:
+            return {"until": None}
+        until = stamp(r["until"])
+        if until is None or r.get("by") not in BY[k] or not isinstance(r.get("through"), bool):
+            return None
+        return {"until": until, "by": r["by"], "through": r["through"]}
+
+    if k not in BY or not isinstance(obj, dict):
+        return None
+    if k != "joint":
+        return one(obj)
+    rules = {a["field"]: one(obj.get(a["field"])) for a in data["articles"]}
+    return None if any(r is None for r in rules.values()) else rules
+
+
+def rule_late(data, rule):
+    """Ids of the records a rule (as read_rule returns it) excludes. Dates are compared as far as both are
+    written: a record of 1968 is not after a limit of 1968-06-01."""
+    k = kind(data)
+
+    def late(records, r):
+        if r["until"] is None:
+            return []
+        out = []
+        for rec in records:
+            day = stamp(rec[BY[k][r["by"]]])
+            n = min(len(day), len(r["until"]))
+            if day[:n] > r["until"][:n] or (not r["through"] and day[:n] == r["until"][:n]):
+                out.append(rec["id"])
+        return out
+
+    if k != "joint":
+        return late(data["records"], rule)
+    return [i for f, r in rule.items() for i in late([x for x in data["records"] if x["field"] == f], r)]
+
+
+def same_rule(a, b):
+    """Whether two rules of read_rule's form state the same limit."""
+    if a is None or b is None:
+        return False
+    if "until" not in a:  # joint: one rule per article
+        return a.keys() == b.keys() and all(same_rule(a[f], b[f]) for f in a)
+    return a["until"] == b["until"] and (a["until"] is None or (a["by"], a["through"]) == (b["by"], b["through"]))
 
 
 def view_prompt(data, late, keep_cutoff=False):
@@ -248,8 +377,8 @@ def view_prompt(data, late, keep_cutoff=False):
     return instruction(data) + "\n\n" + text(data, records, data["cutoff"] if keep_cutoff else None)
 
 
-def scope_prompt(data):
-    return scope_instruction(data) + "\n\n" + data["text"]
+def scope_prompt(data, style="list"):
+    return scope_instruction(data, style) + "\n\n" + data["text"]
 
 
 def golds(data):
@@ -464,7 +593,8 @@ def groups(rows):
 def parse_variant(name):
     """(training kinds, kinds whose test set is written, training families per kind or None) of a variant name:
     a base (v0 .. v3, one kind code, or the older f<N> = v0 with N families per kind), then any of -no-<kind>
-    (hold that kind out of training; its test set is still written) and -f<N> (N training families per kind).
+    (hold that kind out of training; its test set is still written), -with-<kind> (train on a further kind, e.g.
+    v3-with-rr) and -f<N> (N training families per kind).
     v3-no-ms-no-mt: train on the six single-question kinds, test on all eight and KoLEG."""
     tokens = name.split("-")
     head, families = tokens.pop(0), None
@@ -481,11 +611,14 @@ def parse_variant(name):
         t = tokens.pop(0)
         if t == "no" and tokens and tokens[0] in kinds and len(kinds) > 1:
             kinds.remove(tokens.pop(0))
+        elif t == "with" and tokens and tokens[0] in KINDS and tokens[0] not in kinds + list(EVAL_ONLY):
+            kinds.append(tokens.pop(0))
         elif t[:1] == "f" and t[1:].isdigit():
             families = int(t[1:])
         else:
-            raise SystemExit(f"unknown variant {name}: after the base use -no-<kind of the base> or -f<N>")
-    return tuple(kinds), tuple(base) + (EVAL_ONLY if head in ("v2", "v3") else ()), families
+            raise SystemExit(f"unknown variant {name}: after the base use -no-<kind of the base>, -with-<kind> or -f<N>")
+    tests = tuple(base) + tuple(k for k in kinds if k not in base) + (EVAL_ONLY if head in ("v2", "v3") else ())
+    return tuple(kinds), tests, families
 
 
 def main(argv=None):

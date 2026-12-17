@@ -99,6 +99,10 @@ CONDITIONS = {
     # missed (docs/44 3.4). Same pair order as view-cut (its stream), so the extra rows are the only change.
     "view-cut-bal": dict(stage=2, objective="view", target="answer", infer="view", keep_cutoff=True,
                          scope_extra=("v2", 2), stream="view-cut"),
+    # view-cut-bal with the scope written as a rule (docs/52): the limit the constraint sets, from which a program
+    # derives the records to remove. Same pairs, order and scope rows; only the scope prompt and target differ.
+    "view-rule": dict(stage=2, objective="view", target="answer", infer="view-rule", keep_cutoff=True, scope="rule",
+                      scope_extra=("v2", 2), stream="view-cut"),
     "rlcr-only": dict(stage=3, objective="rlcr", target="answer", infer="confidence"),
 }
 SAMPLED = ("grpo", "rlcr")  # objectives trained on sampled answers, one example per unit
@@ -468,7 +472,7 @@ def tempo_rewards(counts, perf):
     return [0.0 if n is None else math.exp(-0.5 * n) for n in counts]
 
 
-def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False):
+def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False, style="list"):
     """Scope-then-answer NLL of a pair: per world with a cutoff, the scope list and the answer on the case
     rewritten as known (the gold rewrite); per world without one, the answer on the usual prompt."""
     from sook.lm import objectives as O
@@ -479,7 +483,7 @@ def view_loss(model, enc, a, b, inputs, device, log, keep_cutoff=False):
         rows = [(w["prompt"], response(w, "answer"))]
         if V.cutoff(data) is not None:
             rows = [(V.view_prompt(data, V.late_records(data), keep_cutoff=keep_cutoff), response(w, "answer")),
-                    (V.scope_prompt(data), V.scope_target(data))]
+                    (V.scope_prompt(data, style=style), V.scope_target(data, style))]
         _, logits, batch, _ = logps(model, enc, rows, device)
         labels = batch.labels[:, -batch.keep:]
         for i, name in enumerate(("nll", "scope")[:len(rows)]):
@@ -522,7 +526,8 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
     if cfg.get("objective") == "view" and kind == "scope":
         from sook.lm import view as V
         data = inputs[ref_id]
-        _, logits, batch, _ = logps(model, enc, [(V.scope_prompt(data), V.scope_target(data))], device)
+        style = cfg.get("scope", "list")
+        _, logits, batch, _ = logps(model, enc, [(V.scope_prompt(data, style=style), V.scope_target(data, style))], device)
         loss = O.nll(logits, batch.labels[:, -batch.keep:])
         log["scope"].append(loss.item())
         return loss / 2  # the weight of a scope row in view_loss
@@ -531,7 +536,8 @@ def step_loss(unit, cfg, args, model, head, enc, ex, pairs, refs, rng, device, l
         return critique_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, rng, cfg.get("answer", False))
     if cfg.get("objective") == "view":
         p = pairs[ref_id]
-        return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, cfg.get("keep_cutoff", False))
+        return view_loss(model, enc, ex[p["a"]], ex[p["b"]], inputs, device, log, cfg.get("keep_cutoff", False),
+                         cfg.get("scope", "list"))
     if kind == "cfr":
         p = pairs[ref_id]
         return cfr_loss(cfg, args, model, enc, p, ex[p["a"]], ex[p["b"]], drafts or {}, rng, device, log)

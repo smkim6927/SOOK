@@ -133,8 +133,8 @@ CONF_MODES = ("confidence", "repair", "selective")
 RECALL_TOKENS = 160  # room for the Stance and Overview lines before the JSON
 
 
-VIEW_MODES = ("view", "view-oracle", "view-list", "view-list-oracle")
-MODEL_SCOPE = ("view", "view-list")  # the model lists the late records; the -oracle modes use the true list
+VIEW_MODES = ("view", "view-oracle", "view-list", "view-list-oracle", "view-rule", "view-file")
+MODEL_SCOPE = ("view", "view-list", "view-rule")  # the model lists the late records; the -oracle modes use the true list
 
 # Prompt-only baseline after Asai et al. (EMNLP 2026), Self-Recall then Question-Recall, in one generation:
 # restate the cutoff, then name what is known at it, then answer. Applied to every case, cutoff or not.
@@ -246,15 +246,26 @@ def list_note(late):
 def view_prompts(args, split, examples, folder, tag, get_generate, mode):
     """Answer prompts and the scope step's scores (docs/44). `view`: the case as known at its cutoff, from the
     model's own list of late records (cached in scopes.jsonl); `view-oracle`: from the true list. `view-list`
-    and `view-list-oracle`: the same lists stated under the original case, which is not rewritten."""
+    and `view-list-oracle`: the same lists stated under the original case, which is not rewritten. `view-rule`:
+    the model states the limit and a program derives the list (docs/52); `view-file`: lists read from a file."""
+    from sook.lm import real as R
     from sook.lm import view as V
     inputs = V.load_inputs(split, args.v2, args.factorial, args.real)
     cut = [e for e in examples if V.cutoff(inputs[e["id"]]) is not None]
     gold = {e["id"]: V.late_records(inputs[e["id"]]) for e in cut}
+    style, rules = "rule" if mode == "view-rule" else "list", {}
     if mode in MODEL_SCOPE:
-        replies = cached(folder / "scopes.jsonl", [(e["id"], V.scope_prompt(inputs[e["id"]])) for e in cut], tag,
+        replies = cached(folder / ("rules.jsonl" if style == "rule" else "scopes.jsonl"),
+                         [(e["id"], V.scope_prompt(inputs[e["id"]], style=style)) for e in cut], tag,
                          get_generate, args.max_new_tokens, f"{split} scope")
-        late = {i: V.parse_scope(t) for i, t in replies.items()}
+        got = {i: V.read_scope(t, inputs[i], style) for i, t in replies.items()}
+        late = {i: r[0] for i, r in got.items()}
+        rules = {i: r[1] for i, r in got.items() if V.by_rule(inputs[i], style)}
+    elif mode == "view-file":  # lists from another scope module (sook.lm.admit); a case it lacks counts as unread
+        if not args.scope_file:
+            raise SystemExit("--mode view-file needs --scope-file")
+        given = {r["id"]: r["late"] for r in read(args.scope_file)}
+        late = {e["id"]: given.get(e["id"]) for e in cut}
     else:
         late = dict(gold)
     prompts, fallback = {e["id"]: e["prompt"] for e in examples}, 0
@@ -267,6 +278,9 @@ def view_prompts(args, split, examples, folder, tag, get_generate, mode):
         fallback += p is None
         prompts[e["id"]] = p or e["prompt"]
     stats = V.scope_score([(late[i], gold[i]) for i in gold])
+    if rules:  # the stated limit itself, beside the list a program derives from it
+        right = sum(R.same_rule(r, R.read_rule(R.scope_rule(inputs[i]), inputs[i])) for i, r in rules.items())
+        stats["rule_exact"], stats["rule_cases"] = right / len(rules), len(rules)
     return prompts, {**stats, "fallback": fallback, "keep_cutoff": None if mode.startswith("view-list") else keep}
 
 
@@ -316,7 +330,7 @@ def run(args, generate=None):
     mode, taus = detect_mode(args), list(args.tau)
     tag = args.tag or cache_tag(args)
     summary = {"model": args.model, "adapter": str(args.adapter) if args.adapter else None, "tag": tag, "mode": mode,
-               "keep_cutoff": keep_cutoff(args) if mode in ("view", "view-oracle") else None,
+               "keep_cutoff": keep_cutoff(args) if mode in VIEW_MODES and not mode.startswith("view-list") else None,
                "max_new_tokens": args.max_new_tokens + EXTRA_TOKENS.get(mode, 0),
                "tau": taus,
                "splits": {}}
@@ -510,6 +524,7 @@ def parse(argv=None):
     p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "recall", "cutoff-meta", "s2a",
                                       "audit") + VIEW_MODES,
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
+    p.add_argument("--scope-file", type=Path, help="view-file: jsonl of {id, late} from another scope module")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--keep-cutoff", action=argparse.BooleanOptionalAction, default=None,
                    help="view modes: keep the cutoff line in the rewritten case (default: the condition's setting)")

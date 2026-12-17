@@ -63,14 +63,29 @@ def as_known(data, late, keep_cutoff=False):
     return d
 
 
-def scope_prompt(data, lang="en"):
+def scope_prompt(data, lang="en", style="list"):
+    """`style` rule (docs/52): the model states the limit and a program derives the list. Real cases whose limit
+    is a stated date only; every other case keeps the list."""
     if R.is_real(data):
-        return R.scope_prompt(data)
+        return R.scope_prompt(data, style)
     return scope_instruction(lang) + "\n\n" + render(data, lang, "neutral")
 
 
-def scope_target(data):  # real cases: the same {"late": [...]} object
-    return json.dumps({"late": late_records(data)}, ensure_ascii=False, separators=(", ", ": "))
+def by_rule(data, style):
+    return style == "rule" and R.is_real(data) and R.kind(data) in R.BY
+
+
+def scope_target(data, style="list"):  # real cases: the same {"late": [...]} object
+    target = R.scope_rule(data) if by_rule(data, style) else {"late": late_records(data)}
+    return json.dumps(target, ensure_ascii=False, separators=(", ", ": "))
+
+
+def read_scope(text, data, style="list"):
+    """(ids the reply excludes, its rule) of a scope reply; ids None when it cannot be read, rule None for a list."""
+    if not by_rule(data, style):
+        return parse_scope(text), None
+    rule = R.read_rule(last_json(text), data)
+    return (None if rule is None else R.rule_late(data, rule)), rule
 
 
 def view_prompt(data, late, lang="en", keep_cutoff=False):
