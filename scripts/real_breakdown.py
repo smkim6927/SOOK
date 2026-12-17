@@ -33,9 +33,9 @@ def predictions(folder, split):
             continue
         for row in R.read(path):
             obj = last_json(row["reply"] or "")
-            value = obj.get("versions", {}).get(R.FIELD) if isinstance(obj, dict) and isinstance(obj.get("versions"), dict) else None
+            value = obj.get("versions") if isinstance(obj, dict) and isinstance(obj.get("versions"), dict) else None
             if name == "replies.jsonl" or value is not None:
-                out[row["id"]] = value
+                out[row["id"]] = value  # {output: value}; None when the reply does not parse
     return out
 
 
@@ -50,6 +50,18 @@ def conditions(c11, model_cutoff):
     """{condition name: bucket} of a family, read from its C11 case."""
     late = [r for r in c11["records"] if r["id"] in R.late_records(c11)]
     out = {"records": bucket(len(c11["records"]), (2, 3, 5, 8))}
+    if R.kind(c11) == "joint":
+        m = c11["meta"]
+        return out | {"placement": m["placement"], "articles": str(m["n_fields"]), "marked citations": str(m["n_marked"]),
+                      "leak outputs": str(m["n_leak_outputs"]), "court": m["court_level"]}
+    if R.kind(c11) in ("tenure", "koleg"):
+        m = c11["meta"]
+        out |= {"placement": m["placement"]}
+        if m["placement"] == "after":
+            out["excluded records"] = str(m["n_late"])
+        if "relation" in m:
+            out["relation"] = c11["relation"]
+        return out
     if R.kind(c11) in ("cited", "facts"):  # v1: the builder's own descriptors
         m = c11["meta"]
         out |= {"placement": m["placement"], "court": m["court_level"], "decided": f"{m['year'] // 10 * 10}s",
@@ -76,7 +88,8 @@ def conditions(c11, model_cutoff):
 
 
 def order(v):
-    return int(v[1:]) if isinstance(v, str) and v[:1] == "v" and v[1:].isdigit() else None
+    """The position of a record id (v3, F3, A3) among its article's records."""
+    return int(v[1:]) if isinstance(v, str) and v[:1].isalpha() and v[1:].isdigit() else None
 
 
 def report(folder, split, real, model_cutoff):
@@ -92,14 +105,17 @@ def report(folder, split, real, model_cutoff):
             continue
         keys = [("all", "")] + sorted(conditions(cells["C11"][1], model_cutoff).items())
         for cell, (i, c) in cells.items():
-            wrong = pred[i] != c["gold"]
+            gold, got, leak = R.golds(c), pred[i] or {}, R.leak_values(c)
+            wrong = any(got.get(f) != v for f, v in gold.items())
             for k in keys:
                 table[k][cell][0] += wrong
                 table[k][cell][1] += 1
-            if wrong:
-                p, g = order(pred[i]), order(c["gold"])
+            for f, v in gold.items():  # each wrong output, by what was answered instead
+                if got.get(f) == v:
+                    continue
+                p, g = order(got.get(f)), order(v)
                 kind = "unparsed" if pred[i] is None else "other" if p is None or g is None else "older" if p < g else "newer"
-                if pred[i] is not None and pred[i] == R.leak_value(c):
+                if f in leak and got.get(f) == leak[f]:
                     kind = "leak value"
                 direction[cell][kind] += 1
     print(f"\n### {folder.name} / {split} ({table[('all', '')]['C00'][1]} families)\n")
@@ -109,7 +125,7 @@ def report(folder, split, real, model_cutoff):
         rate = {c: 100 * row[c][0] / row[c][1] for c in CELLS}
         print(f"| {name} {b} | {row['C00'][1]} | " + " | ".join(f"{rate[c]:.1f}" for c in CELLS)
               + f" | {rate['C11'] - rate['C10']:+.1f} |")
-    print("\nwrong answers by kind: " + "; ".join(f"{c}: " + ", ".join(f"{k} {v}" for k, v in sorted(direction[c].items()))
+    print("\nwrong outputs by kind: " + "; ".join(f"{c}: " + ", ".join(f"{k} {v}" for k, v in sorted(direction[c].items()))
                                                  for c in CELLS if direction[c]))
 
 

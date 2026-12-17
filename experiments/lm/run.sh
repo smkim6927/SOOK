@@ -49,8 +49,9 @@
 #   report     experiments/lm/results-<model>.md
 # Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
 # lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
-# Variants: REAL_VARIANTS="f50 f150 rs ra v1 rc rf" STAGES=realdata builds lm-real-f50 (50 real families per kind),
-# lm-real-rs (statutes only), lm-real-v1 (all four kinds, docs/48), ...; train on one with TRAIN_DATA=real-f50.
+# Variants: REAL_VARIANTS="f50 f150 rs ra v1 rc rf v2 rj rt" STAGES=realdata builds lm-real-f50 (50 real families per
+# kind), lm-real-rs (statutes only), lm-real-v1 (rs ra rc rf, docs/48), lm-real-v2 (v1 + rj rt and the rk test set,
+# docs/49), ...; train on one with TRAIN_DATA=real-f50.
 set -eu
 cd "$(dirname "$0")/../.."
 PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
@@ -186,6 +187,15 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v0.zip').extractall('data/processed/real')"
         [ -s data/processed/real/cited/test.jsonl ] && [ -s data/processed/real/facts/test.jsonl ] \
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v1.zip').extractall('data/processed/real')"
+        [ -s data/processed/real/joint/test.jsonl ] && [ -s data/processed/real/tenure/test.jsonl ] \
+            || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v2.zip').extractall('data/processed/real')"
+        # KoLEG carries no licence file, so its test set is built here from the public repository (a fixed commit)
+        # instead of being shipped; without network the rk-test split is skipped
+        if [ ! -s data/processed/real/koleg/test.jsonl ]; then
+            [ -d external/repos/KoLEG/.git ] || git clone -q https://github.com/ekgus9/KoLEG external/repos/KoLEG || true
+            git -C external/repos/KoLEG checkout -q 34c09ec6a65c69f5db777fbdb853d07c4541e1fc 2>/dev/null \
+                && "$PY_EVAL" scripts/build_real_public.py --only koleg || echo "no KoLEG test set (rk-test is skipped)"
+        fi
         [ -s data/processed/lm/manifest.json ] || { echo "run the data stage first"; exit 1; }
         [ -s data/processed/lm-mix/manifest.json ] || "$PY_EVAL" -m sook.lm.real
         for v in ${REAL_VARIANTS:-}; do  # f<N>: N real families per kind; rs, ra: one kind only -> lm-real-<v>

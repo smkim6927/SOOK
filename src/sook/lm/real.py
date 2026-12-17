@@ -22,8 +22,11 @@ from pathlib import Path
 from random import Random
 
 FIELD = "A"
-KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts"}
-V0 = ("rs", "ra")  # SOOK-Real v0 (docs/46); rc and rf are v1 (docs/48)
+KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts", "rj": "joint", "rt": "tenure", "rk": "koleg"}
+V0 = ("rs", "ra")  # SOOK-Real v0 (docs/46)
+V1 = V0 + ("rc", "rf")  # + courts' version citations (docs/48)
+V2 = V1 + ("rj", "rt")  # + several citations per judgment, and TimeQA facts (docs/49)
+EVAL_ONLY = ("rk",)  # KoLEG provisions: a test set only
 CELLS = ("C00", "C01", "C10", "C11")
 QUERY_APPEAL = "질의 시점 기준으로 원심판결(R1)은 유지되는가?"
 HEAD = {
@@ -46,13 +49,30 @@ HEAD = {
               "account of the case, the latest version recorded applies. When it gives one (사건 내용), the version "
               "that applies is the one in force when the decisive act, disposition or event of the case took place: "
               "versions that took effect later do not exist for it."),
+    "joint": ("You are given several articles of Korean statutes (A, B, ...), each with its recorded versions (A1, A2, "
+              "...) with their promulgation (공포) and effective (시행) dates, and the way one court judgment cites each "
+              "article (인용). Each citation is read on its own. A plain citation denotes the latest version recorded "
+              "for its article. A citation marked as superseded, of the form '구 ...(<date> ... 제<number>호로 개정되기 "
+              "전의 것)', denotes its article as it stood immediately before the amendment promulgated on that date: "
+              "for that article only, versions promulgated on or after that date do not exist."),
+    "tenure": ("You are given a subject, a relation and dated records of that relation (F1, F2, ...). Each record "
+               "states what held from its start on, until the next record starts. The record that applies at a time "
+               "is the latest one that starts at or before it, among the records the query may use. If the query "
+               "says to use only records that start by a cutoff, records that start later do not exist for it."),
+    "koleg": ("You are given one provision of a Korean statute and its recorded versions (v1, v2, ...), each with the "
+              "date it took effect (시행). The version that applies on a date is the latest one in force on that date "
+              "among the records the query may use. If the query says to use only records in force by a cutoff date, "
+              "versions that took effect after that date do not exist for it."),
 }
 ANSWER = {
     "statute": 'Answer with one JSON object naming the version that applies: {"versions": {"A": "v1"}, "decisions": {}}.',
     "appeal": ('Answer with one JSON object, "stands" or "set_aside": '
                '{"versions": {"A": "stands"}, "decisions": {}}.'),
 }
-ANSWER["cited"] = ANSWER["facts"] = ANSWER["statute"]
+ANSWER["cited"] = ANSWER["facts"] = ANSWER["koleg"] = ANSWER["statute"]
+ANSWER["joint"] = ('Answer with one JSON object naming the version each citation denotes: '
+                   '{"versions": {"A": "A1", "B": "B2"}, "decisions": {}}.')
+ANSWER["tenure"] = 'Answer with one JSON object naming the record that applies: {"versions": {"A": "F1"}, "decisions": {}}.'
 # The example ids are the kind's own: a first version of this instruction showed "v2" for both kinds, and a model
 # trained on synthetic cases copied it into every appeal answer (docs/47 section 7).
 SCOPE = ('Scope: do not answer yet, and do not name the version or ruling that applies. List only the ids of the '
@@ -60,7 +80,9 @@ SCOPE = ('Scope: do not answer yet, and do not name the version or ruling that a
          'on or before the cutoff are not listed. If the query gives no cutoff, or no record is after it, the list '
          'is empty.\nAnswer with one JSON object holding ids as written in the file: {example} or {{"late": []}}.')
 SCOPE_WORDS = {"statute": dict(dated="promulgated (공포)", example='{"late": ["v3"]}'),
-               "appeal": dict(dated="pronounced (선고)", example='{"late": ["R2"]}')}
+               "appeal": dict(dated="pronounced (선고)", example='{"late": ["R2"]}'),
+               "tenure": dict(dated="that start", example='{"late": ["F3"]}'),
+               "koleg": dict(dated="that took effect (시행)", example='{"late": ["v3"]}')}
 # v1 kinds: the constraint is not a stated date, so each has its own wording (the v0 wording above is frozen: runs
 # trained on it exist)
 SCOPE_V1 = {
@@ -72,8 +94,13 @@ SCOPE_V1 = {
               'the case excludes: those that took effect (시행) after the decisive act, disposition or event of the '
               'case. Records in force by then are not listed. If the file gives no account of the case, or no record '
               'took effect later, the list is empty.'),
+    "joint": ('Scope: do not answer yet, and do not name the versions the citations denote. List only the ids of the '
+              'records a citation excludes: for each article whose citation is marked as superseded, its versions '
+              'promulgated (공포) on or after the date of the amendment that citation names. Versions of an article '
+              'with a plain citation are never listed. If no record is excluded, the list is empty.'),
 }
 SCOPE_TAIL = '\nAnswer with one JSON object holding ids as written in the file: {"late": ["v3"]} or {"late": []}.'
+SCOPE_TAILS = {"joint": SCOPE_TAIL.replace('"v3"', '"A3"')}  # an example id of the kind's own
 
 
 def real_split(split):
@@ -95,7 +122,7 @@ def instruction(data):
 
 def scope_instruction(data):
     k = kind(data)
-    return HEAD[k] + "\n" + (SCOPE_V1[k] + SCOPE_TAIL if k in SCOPE_V1 else SCOPE.format(**SCOPE_WORDS[k]))
+    return HEAD[k] + "\n" + (SCOPE_V1[k] + SCOPE_TAILS.get(k, SCOPE_TAIL) if k in SCOPE_V1 else SCOPE.format(**SCOPE_WORDS[k]))
 
 
 def _kdate(iso):
@@ -107,6 +134,29 @@ def text(data, records=None, cutoff=False):
     """The case text over `records` (default: all) and `cutoff` (default: the case's own; None for no line)."""
     records = data["records"] if records is None else records
     cutoff = data["cutoff"] if cutoff is False else cutoff
+    if kind(data) == "joint":  # one block per article; only the marked articles carry the court's words
+        lines = [f"판결: {data['court']} {data['judged']} 선고"]
+        for a in data["articles"]:
+            lines += [f"[{a['field']}] 조문: {a['article']}", "기록:"]
+            lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}"
+                      for r in records if r["field"] == a["field"]]
+            lines.append(f"인용: {a['citation'] if cutoff is not None and a['marked'] else a['article']}")
+        lines.append("각 인용이 가리키는 판본은?")
+        return "\n".join(lines)
+    if kind(data) == "tenure":
+        lines = [f"Subject: {data['subject']}", f"Relation: {data['relation']}", "Records:"]
+        lines += [f"{r['id']}: from {r['label']}: {r['text']}" for r in records]
+        lines.append(data["question"])
+        if cutoff is not None:
+            lines.append(f"Use only records that start in or before {cutoff}.")
+        return "\n".join(lines)
+    if kind(data) == "koleg":
+        lines = [f"조문: {data['article']}", "기록:"]
+        lines += [f"{r['id']}: 시행 {r['start']}: {r['text']}" for r in records]
+        lines.append(f"{data['target']}에 적용되는 판본은?")
+        if cutoff is not None:
+            lines.append(f"{cutoff}까지 시행된 기록만 사용한다.")
+        return "\n".join(lines)
     if kind(data) in ("cited", "facts"):
         lines = [f"조문: {data['article']}", "기록:"]
         lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}" for r in records]
@@ -143,9 +193,9 @@ def late_records(data):
     """Ids of the records dated after the cutoff (promulgation for statutes, pronouncement for rulings)."""
     if data["cutoff"] is None:
         return []
-    if kind(data) in ("cited", "facts"):  # the court fixed the version: every record after it is excluded
+    if kind(data) in ("cited", "facts", "joint"):  # the court fixed the version: every record after it is excluded
         return list(data["late_records"])
-    when = "promulgated" if kind(data) == "statute" else "date"
+    when = {"statute": "promulgated", "appeal": "date"}.get(kind(data), "start")
     return [r["id"] for r in data["records"] if r[when] > data["cutoff"]]
 
 
@@ -155,6 +205,8 @@ def view_prompt(data, late, keep_cutoff=False):
     records = [r for r in data["records"] if r["id"] not in late]
     if not records or (kind(data) == "appeal" and records[0]["id"] != "R1"):
         return None
+    if kind(data) == "joint" and {r["field"] for r in records} != {a["field"] for a in data["articles"]}:
+        return None  # an article lost every version
     return instruction(data) + "\n\n" + text(data, records, data["cutoff"] if keep_cutoff else None)
 
 
@@ -162,16 +214,29 @@ def scope_prompt(data):
     return scope_instruction(data) + "\n\n" + data["text"]
 
 
-def leak_value(data):
-    """The answer if the late records were used, when it differs from the gold; else None."""
+def golds(data):
+    """{output: gold value}; one output named A except for the joint task."""
+    return dict(data["gold"]) if isinstance(data["gold"], dict) else {FIELD: data["gold"]}
+
+
+def leak_values(data):
+    """{output: the answer if the late records were used}, for the outputs where that differs from the gold."""
     leak = data.get("leak_answer")
-    return leak if leak is not None and leak != data["gold"] else None
+    if leak is None:
+        return {}
+    gold = golds(data)
+    return {f: v for f, v in (leak if isinstance(leak, dict) else {FIELD: leak}).items() if v is not None and v != gold[f]}
+
+
+def leak_value(data):
+    """The single-output form of leak_values; None when the gold is what the late records give."""
+    return leak_values(data).get(FIELD)
 
 
 # --- lm examples ----------------------------------------------------------------------------------
 
 def example(case, source):
-    leak = leak_value(case)
+    gold, leak = golds(case), leak_values(case)
     meta = {"kind": KINDS[source], "after_cutoff": bool(case["after_cutoff"]), **case.get("meta", {})}
     for k in ("shown_text_differs", "outcome_class", "field", "law", "remand_history"):
         if k in case:
@@ -179,10 +244,10 @@ def example(case, source):
     return {"id": f"{source}:{case['case_id']}", "case_id": case["case_id"], "family": f"{source}:{case['family_id']}",
             "source": source, "variant": case["variant"], "level": 0,
             "prompt": instruction(case) + "\n\n" + case["text"],
-            "answer": {"versions": {FIELD: case["gold"]}, "decisions": {}},
-            "impact": {"cutoff": [FIELD]} if leak is not None else {}, "fields": [FIELD],
-            "labels": {FIELD: [0, int(leak is not None)]}, "gold": {FIELD: case["gold"]},
-            "negatives": [{"method": "ignore_cutoff", "outputs": {FIELD: leak}}] if leak is not None else [],
+            "answer": {"versions": gold, "decisions": {}},
+            "impact": {"cutoff": list(leak)} if leak else {}, "fields": list(gold),
+            "labels": {f: [0, int(f in leak)] for f in gold}, "gold": gold,
+            "negatives": [{"method": "ignore_cutoff", "outputs": {**gold, **leak}}] if leak else [],
             "factorial": {"after_cutoff": bool(case["after_cutoff"])}, "meta": meta}
 
 
@@ -195,9 +260,10 @@ def pairs_of(cases, source):
         if set(cells) != set(CELLS):
             continue
         for a, b, kind_ in (("C00", "C01", "R"), ("C10", "C11", "R"), ("C00", "C10", "T"), ("C01", "C11", "T")):
-            change = [FIELD] if cells[a]["gold"] != cells[b]["gold"] else []
+            ga, gb = golds(cells[a]), golds(cells[b])
             out.append({"a": f"{source}:{cells[a]['case_id']}", "b": f"{source}:{cells[b]['case_id']}", "kind": kind_,
-                        "family": f"{source}:{fam}", "change": change, "stay": [] if change else [FIELD]})
+                        "family": f"{source}:{fam}", "change": [f for f in ga if ga[f] != gb[f]],
+                        "stay": [f for f in ga if ga[f] == gb[f]]})
     return out
 
 
@@ -263,11 +329,12 @@ def halve(examples, pairs, rng):
     return examples, [p for p in pairs if p["a"] in ids and p["b"] in ids]
 
 
-def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=V0, families=None):
+def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=V0, families=None, tests=()):
     """`output` (real only) and, with `synth` and `mix`, the half-and-half folder. `size`: training examples of
     each folder (default: as many as the synthetic training set, else 8,000); dev is a quarter of it.
     `kinds`: train on these kinds only (the test sets of both are always written). `families`: training
-    families per kind instead of `size` (the low-data conditions); dev keeps a quarter as many, at least 25."""
+    families per kind instead of `size` (the low-data conditions); dev keeps a quarter as many, at least 25.
+    `tests`: further kinds whose test set is written (the evaluation-only ones)."""
     synth_rows = {}
     if synth is not None:
         synth_rows = {s: (read(synth / f"{s}.jsonl"), read(synth / f"pairs-{s}.jsonl")) for s in ("train", "dev")}
@@ -289,7 +356,10 @@ def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=V0, fam
                 more, more_pairs = halve(*synth_rows[name], rng)
                 examples, pairs = more + examples, more_pairs + pairs
             write(folder, name, examples, pairs, manifest)
-        for source in sorted(set(V0) | set(kinds), key=list(KINDS).index):  # v0 tests always; v1 tests when trained on
+        for source in sorted(set(V0) | set(kinds) | set(tests), key=list(KINDS).index):  # v0 tests always
+            if source in tests and not (Path(real) / KINDS[source] / "test.jsonl").exists():
+                print(f"{folder.name}: no {KINDS[source]} test set under {real} (skipped)", flush=True)
+                continue
             cases = read(Path(real) / KINDS[source] / "test.jsonl")
             write(folder, f"{source}-test", [example(c, source) for c in cases], pairs_of(cases, source), manifest)
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -298,7 +368,8 @@ def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=V0, fam
 # --- the 2x2 summary of a real split ---------------------------------------------------------------
 
 def fam_rows(examples, got):
-    """Family rows in the form of evaluation.factorial.rows from {example id: {output: value}}."""
+    """Family rows in the form of evaluation.factorial.rows from {example id: {output: value}}. A cell is right
+    when every output is; revise, preserve and leaked count outputs."""
     by = {}
     for e in examples:
         by.setdefault(e["family"], {})[e["variant"]] = e
@@ -306,21 +377,23 @@ def fam_rows(examples, got):
     for fam, cells in sorted(by.items()):
         if set(cells) != set(CELLS):
             continue
-        gold = {k: e["gold"][FIELD] for k, e in cells.items()}
-        pred = {k: got.get(e["id"], {}).get(FIELD) for k, e in cells.items()}
+        gold = {k: e["gold"] for k, e in cells.items()}
+        pred = {k: got.get(e["id"], {}) for k, e in cells.items()}
         # statute cases carry the family's flag on C11 only; appeal cases on every cell
         row = {"family": fam, "after": cells["C11"]["factorial"]["after_cutoff"], "level": 0,
                "meta": cells["C00"].get("meta", {})}
         for k in CELLS:
-            row[k] = pred[k] == gold[k]
+            row[k] = all(pred[k].get(f) == v for f, v in gold[k].items())
         for t in (0, 1):
-            changed = gold[f"C{t}1"] != gold[f"C{t}0"]
-            hit = int(pred[f"C{t}1"] == gold[f"C{t}1"])
-            row[f"revise_T{t}"] = (hit, 1) if changed else (0, 0)
-            row[f"preserve_T{t}"] = (0, 0) if changed else (hit, 1)
-        leak = [n["outputs"][FIELD] for n in cells["C11"]["negatives"] if n["method"] == "ignore_cutoff"]
-        if row["after"] and leak:
-            row["leaked"] = (int(pred["C11"] == leak[0]), 1)
+            g0, g1, p1 = gold[f"C{t}0"], gold[f"C{t}1"], pred[f"C{t}1"]
+            rev = [f for f in g1 if g1[f] != g0[f]]
+            keep = [f for f in g1 if g1[f] == g0[f]]
+            row[f"revise_T{t}"] = (sum(p1.get(f) == g1[f] for f in rev), len(rev))
+            row[f"preserve_T{t}"] = (sum(p1.get(f) == g1[f] for f in keep), len(keep))
+        leak = next((n["outputs"] for n in cells["C11"]["negatives"] if n["method"] == "ignore_cutoff"), {})
+        diff = [f for f in leak if leak[f] != gold["C11"][f]]
+        if row["after"] and diff:
+            row["leaked"] = (sum(pred["C11"].get(f) == leak[f] for f in diff), len(diff))
         out.append(row)
     return out
 
@@ -337,10 +410,14 @@ def groups(rows):
     if any("n_late" in r["meta"] for r in rows):  # v1: harder after-families, with every before-family kept beside them
         after = lambda r: r["meta"].get("placement") == "after"  # noqa: E731
         out["late_2plus"] = [r for r in rows if not after(r) or r["meta"]["n_late"] >= 2]
-        out["amendment_not_shown"] = [r for r in rows if not after(r) or not r["meta"]["amendment_shown"]]
+        if any("amendment_shown" in r["meta"] for r in rows):
+            out["amendment_not_shown"] = [r for r in rows if not after(r) or not r["meta"]["amendment_shown"]]
     for t in ("all", "earliest", "some"):
         if any(r["meta"].get("facts_tier") == t for r in rows):
             out[f"tier_{t}"] = [r for r in rows if r["meta"].get("facts_tier") == t]
+    for n in (2, 3):  # joint: by the number of articles in the file
+        if any(r["meta"].get("n_fields") == n for r in rows):
+            out[f"articles_{n}"] = [r for r in rows if r["meta"].get("n_fields") == n]
     return out
 
 
@@ -353,18 +430,20 @@ def main(argv=None):
     p.add_argument("--no-mix", action="store_true")
     p.add_argument("--size", type=int, help="training examples per folder (default: the synthetic training set's)")
     p.add_argument("--variant", help="a real-only training variant, written to <output>-<variant>: f<N> = N training "
-                                     "families per kind (f50, f150); rs, ra, rc or rf = that kind only; v1 = all four kinds")
+                                     "families per kind (f50, f150); rs, ra, rc, rf, rj or rt = that kind only; v1 = rs ra rc rf; v2 = v1 + rj rt (and the rk test set)")
     args = p.parse_args(argv)
     synth = args.synth if (args.synth / "train.jsonl").exists() else None
     if args.variant:
         size = args.size or (sum(1 for _ in (synth / "train.jsonl").open(encoding="utf-8")) if synth else None)
         out = args.output.with_name(f"{args.output.name}-{args.variant}")
-        if args.variant in KINDS:
+        if args.variant in KINDS and args.variant not in EVAL_ONLY:
             return build(args.real, out, size=size, kinds=(args.variant,))
-        if args.variant == "v1":  # all four kinds in equal shares
-            return build(args.real, out, size=size, kinds=tuple(KINDS))
+        if args.variant == "v1":  # four kinds in equal shares
+            return build(args.real, out, size=size, kinds=V1)
+        if args.variant == "v2":  # six kinds in equal shares, and the KoLEG test set
+            return build(args.real, out, size=size, kinds=V2, tests=EVAL_ONLY)
         if not (args.variant[0] == "f" and args.variant[1:].isdigit()):
-            raise SystemExit(f"unknown variant {args.variant}: use f<N>, v1, rs, ra, rc or rf")
+            raise SystemExit(f"unknown variant {args.variant}: use f<N>, v1, v2, rs, ra, rc, rf, rj or rt")
         return build(args.real, out, size=size, families=int(args.variant[1:]))
     if synth is None and not args.no_mix:
         raise SystemExit(f"{args.synth} is missing: build it first (python -m sook.lm.data) or pass --no-mix")

@@ -103,8 +103,7 @@ def record_ids(data):
 def leak_values(data):
     """{output: value} the answer takes if the records after the cutoff are used, where that differs from gold."""
     if R.is_real(data):
-        leak = R.leak_value(data)
-        return {} if leak is None else {R.FIELD: leak}
+        return R.leak_values(data)
     from sook.lm.critique import leaked
     return leaked(data)
 

@@ -139,6 +139,73 @@ class LayoutTests(unittest.TestCase):
             self.assertTrue(B.validate(tmp / "out"))
 
 
+OTHER = [
+    version(1, "2000-05-01", "2000-05-01", "둘째 조문의 처음 글이다."),
+    version(2, "2008-02-01", "2008-02-01", "둘째 조문의 고친 글이다."),
+    version(3, "2014-03-01", "2014-03-01", "둘째 조문의 다시 고친 글이다."),
+]
+
+
+def joint_fixture():
+    """One judgment citing two articles: 제1조 (after layout: later versions exist) and 제2조."""
+    rows = [row("00a2"), dict(row("00b2", cut="2014-03-01"), article_key="법/법률:제2조", applied="법/법률:제2조@2",
+                              citation="구 법(2014. 3. 1. 법률 제12000호로 개정되기 전의 것) 제2조")]
+    other = [dict(v, id=v["id"].replace("제1조", "제2조")) for v in OTHER]
+    fams = []
+    for r, history in zip(rows, (HISTORY, other)):
+        fams.append({"row": r, "joint": B.layout(r, history, **B.JOINT), "article": B.article_display(r), "law": "법",
+                     "meta": {"court_level": "대법원"}})
+    return fams
+
+
+class JointTests(unittest.TestCase):
+    def setUp(self):
+        from random import Random
+        self.fam = B.joint_families(joint_fixture(), Random(1))[0]
+        self.cells = B.joint_cases(self.fam, "j1")
+
+    def test_one_citation_marked_and_one_plain(self):
+        arts = self.fam["articles"]
+        self.assertEqual([a["field"] for a in arts], ["A", "B"])
+        self.assertEqual(sum(a["marked"] for a in arts), 1)
+        self.assertEqual(self.fam["meta"]["n_leak_outputs"], 1)  # both articles have later versions: the marked one leaks
+        c00, c01, c10, c11 = self.cells
+        marked = next(a["field"] for a in arts if a["marked"])
+        plain = next(a["field"] for a in arts if not a["marked"])
+        self.assertEqual(c00["gold"], c10["gold"])
+        self.assertNotEqual(c11["gold"][marked], c01["gold"][marked])  # the mark keeps the earlier version
+        self.assertEqual(c11["gold"][plain], c01["gold"][plain])  # the plain citation takes the latest one
+        self.assertEqual(set(c11["leak_answer"]), {marked})
+        self.assertTrue(all(i.startswith(marked) for i in c11["late_records"]))
+        self.assertTrue(all(B.joint_rule(c) == c["gold"] for c in self.cells))
+        self.assertIn("인용: 구 법(", c11["text"])
+        self.assertEqual(c11["text"].count("인용: 구 법("), 1)
+        self.assertNotIn("인용: 구 법(", c01["text"])
+
+    def test_lm_format_counts_outputs(self):
+        c00, c01, c10, c11 = self.cells
+        ex = [R.example(c, "rj") for c in self.cells]
+        self.assertEqual(ex[3]["fields"], ["A", "B"])
+        self.assertEqual(ex[3]["impact"], {"cutoff": list(c11["leak_answer"])})
+        self.assertEqual(ex[3]["negatives"][0]["outputs"], c01["gold"])
+        pairs = R.pairs_of(self.cells, "rj")
+        self.assertEqual([len(p["change"]) for p in pairs], [2, 1, 0, 1])
+        # a model that always takes the latest version of each article: right everywhere but the leak cell
+        latest = {e["id"]: {f: [r["id"] for r in c["records"] if r["field"] == f][-1] for f in c["gold"]} for e, c in zip(ex, self.cells)}
+        row_ = R.fam_rows(ex, latest)[0]
+        self.assertEqual([row_[k] for k in R.CELLS], [True, True, True, False])
+        self.assertEqual(row_["leaked"], (1, 1))
+        self.assertEqual(row_["revise_T1"], (1, 1))  # the plain article's later version is applied
+        self.assertEqual(row_["preserve_T1"], (0, 1))  # the marked article's is not preserved
+        # scope then answer: without the late records every article's latest version is the gold
+        self.assertEqual(R.late_records(c11), c11["late_records"])
+        self.assertEqual(R.late_records(c01), [])
+        rewritten = R.view_prompt(c11, c11["late_records"])
+        self.assertNotIn("인용: 구 법(", rewritten)
+        self.assertIsNone(R.view_prompt(c11, [r["id"] for r in c11["records"] if r["field"] == "A"]))
+        self.assertIn('{"late": ["A3"]}', R.scope_prompt(c11))
+
+
 class EvaluateCitedTests(unittest.TestCase):
     """The lm pipeline on rc-test with a scripted model that answers the latest record shown."""
 

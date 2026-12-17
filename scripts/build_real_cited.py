@@ -41,6 +41,8 @@ import build_sook_case as B  # noqa: E402
 import sook_case as SC  # noqa: E402
 
 CONTEXT, MAX_LATE, TRIM, FACTS = 3, 5, 300, 1500
+JOINT = dict(context=2, max_late=3, trim=200)  # a joint file holds up to MAX_ARTICLES articles: shorter records
+MAX_ARTICLES = 3
 CAPS = {"train": 2000, "dev": 400, "test": 1500}
 SOOK_KR = {"dev": ["국가재정법", "민원처리에관한법률", "지방재정법"],
            "test": ["보조금관리에관한법률", "지방자치단체를당사자로하는계약에관한법률", "지방자치법", "행정기본법"],
@@ -68,16 +70,16 @@ def squash(text):
     return re.sub(r"\s+", "", text or "")
 
 
-def shown(texts):
-    """TRIM characters of each version, placed where it differs from the version before it (the first: from the
+def shown(texts, trim=TRIM):
+    """`trim` characters of each version, placed where it differs from the version before it (the first: from the
     one after), as an amendment table shows the amended part; an ellipsis marks each cut end."""
     texts = [" ".join((t or "").split()) for t in texts]
     out = []
     for k, t in enumerate(texts):
         other = texts[k - 1] if k else texts[min(1, len(texts) - 1)]
         p = next((i for i, (a, b) in enumerate(zip(t, other)) if a != b), min(len(t), len(other)))
-        start = min(max(0, p - TRIM // 3), max(0, len(t) - TRIM))
-        out.append(("…" if start else "") + t[start:start + TRIM].strip() + ("…" if start + TRIM < len(t) else ""))
+        start = min(max(0, p - trim // 3), max(0, len(t) - trim))
+        out.append(("…" if start else "") + t[start:start + trim].strip() + ("…" if start + trim < len(t) else ""))
     return out
 
 
@@ -106,7 +108,7 @@ def article_display(row):
     return f"{name} 제{m.group('art')}조" + (f"의{m.group('br')}" if m.group("br") else "")
 
 
-def layout(row, versions):
+def layout(row, versions, context=CONTEXT, max_late=MAX_LATE, trim=TRIM):
     """The family's records, gold and toggled records, or the reason (a string) it is left out."""
     day = row["date"]
     if not day or not ISO.match(day):
@@ -128,18 +130,18 @@ def layout(row, versions):
         return "later_version_before_amendment"
     if sum(rs[i]["promulgated"] == cut for i in late) > 1:
         return "two_versions_on_amendment_day"
-    can_after, can_before = 1 <= len(late) <= MAX_LATE, g >= 1
+    can_after, can_before = 1 <= len(late) <= max_late, g >= 1
     if not (can_after or can_before):
-        return "too_many_later_versions" if len(late) > MAX_LATE else "single_version"
+        return "too_many_later_versions" if len(late) > max_late else "single_version"
     after = can_after and (not can_before or int(row["id"], 16) % 2 == 0)
-    idx = list(range(max(0, g - CONTEXT), g + 1)) + (late if after else [])
+    idx = list(range(max(0, g - context), g + 1)) + (late if after else [])
     if any(rs[i]["status"] != "in_force" for i in idx):
         return "shown_version_not_in_force"
     if not all(dated(i) for i in idx):
         return "effective_date_unknown"
     if any(rs[i]["effective"] > day for i in idx) or any(rs[b]["effective"] < rs[a]["effective"] for a, b in zip(idx, idx[1:])):
         return "effect_out_of_order"
-    texts = shown([rs[i]["text"] for i in idx])
+    texts = shown([rs[i]["text"] for i in idx], trim)
     records = [{"id": f"v{n}", "version_id": rs[i]["id"], "promulgated": rs[i]["promulgated"],
                 "effective": rs[i]["effective"], "text": t} for n, (i, t) in enumerate(zip(idx, texts, strict=True), 1)]
     at = {i: r["id"] for i, r in zip(idx, records, strict=True)}
@@ -208,7 +210,9 @@ def families(rows, timelines, precedents):
         if isinstance(lay, str):
             dropped[lay] += 1
             continue
-        fam = {"row": row, "layout": lay, "article": article_display(row), "law": row["family"],
+        small = layout(row, timelines[row["article_key"]], **JOINT)
+        fam = {"row": row, "layout": lay, "joint": None if isinstance(small, str) else small,
+               "article": article_display(row), "law": row["family"],
                "meta": {"law": row["family"], "law_kind": row["kind"], "placement": "after" if lay["after"] else "before",
                         "n_records": len(lay["records"]), "n_late": len(lay["toggled"]) if lay["after"] else 0,
                         "amendment_shown": bool(lay["amendment_shown"]), "year": int(row["date"][:4]),
@@ -231,6 +235,75 @@ def families(rows, timelines, precedents):
                 fam["facts"], fam["facts_meta"] = cut, {"facts_tier": t, "facts_dates": len(dates)}
         out.append(fam)
     return out, dropped, facts_dropped
+
+
+def joint_families(fams, rng):
+    """Joint families of one split: a judgment with two or more cited articles (at most MAX_ARTICLES, drawn at
+    random). Some citations stay marked and the rest are shown plain, so one file holds articles whose later
+    versions must not be used and articles whose later versions must be: at least one of each, and a marked
+    after-article whenever the judgment has one (the leak output)."""
+    by = {}
+    for f in sorted(fams, key=lambda f: f["row"]["id"]):
+        if f["joint"] is not None and f["row"]["article_key"] not in {x["row"]["article_key"] for x in by.get(f["row"]["judgment"], [])}:
+            by.setdefault(f["row"]["judgment"], []).append(f)
+    out = []
+    for judgment in sorted(by):
+        group = by[judgment]
+        if len(group) < 2:
+            continue
+        group = sorted(rng.sample(group, min(MAX_ARTICLES, len(group))), key=lambda f: f["row"]["article_key"])
+        order = sorted(range(len(group)), key=lambda i: (not group[i]["joint"]["after"], rng.random()))
+        marked = set(order[:rng.randint(1, len(group) - 1)])  # after-articles first: one of them is marked if any
+        arts = [{"field": "ABCDEF"[i], "fam": f, "marked": i in marked} for i, f in enumerate(group)]
+        leak = sum(a["marked"] and a["fam"]["joint"]["after"] for a in arts)
+        row = group[0]["row"]
+        out.append({"judgment": judgment, "articles": arts, "row": row, "law": row["family"],
+                    "meta": {"laws": sorted({a["fam"]["law"] for a in arts}), "n_fields": len(arts), "n_marked": len(marked),
+                             "n_leak_outputs": leak, "placement": "after" if leak else "before", "year": int(row["date"][:4]),
+                             "court_level": group[0]["meta"]["court_level"]}})
+    return out
+
+
+def joint_cases(fam, family_id):
+    """The four cells of a joint family (see joint_families); record ids carry the article's letter (A1, A2, ...)."""
+    row, out = fam["row"], []
+    for cell in R.CELLS:
+        full, anchored = cell[2] == "1", cell[1] == "1"
+        records, gold, late, leak, arts = [], {}, [], {}, []
+        for a in fam["articles"]:
+            lay, f = a["fam"]["joint"], a["field"]
+            name = lambda i: f + i[1:]  # noqa: E731  v2 -> A2
+            marked = anchored and a["marked"]
+            shown_ = [r for r in lay["records"] if full or r["id"] not in lay["toggled"]]
+            records += [{**r, "id": name(r["id"]), "field": f} for r in shown_]
+            if lay["after"]:
+                gold[f] = name(lay["gold"] if not full or marked else lay["last"])
+                if full and marked:
+                    late += [name(i) for i in lay["toggled"]]
+                    leak[f] = name(lay["last"])
+            else:
+                gold[f] = name(lay["gold"] if full else lay["prev"])
+            arts.append({"field": f, "article": a["fam"]["article"], "citation": " ".join(a["fam"]["row"]["citation"].split()),
+                         "marked": a["marked"], "cutoff": a["fam"]["row"]["amendment_promulgated"]})
+        c = {"case_id": f"{family_id}-{cell}", "family_id": family_id, "variant": cell, "task": "joint",
+             "court": row["court"] or "법원", "judged": row["date"], "articles": arts,
+             "cutoff": "marked" if anchored else None, "after_cutoff": fam["meta"]["placement"] == "after",
+             "records": records, "late_records": late, "gold": gold, "leak_answer": leak or None, "meta": dict(fam["meta"])}
+        c["text"] = R.text(c)
+        c["answer"] = json.dumps({"versions": gold, "decisions": {}})
+        out.append(c)
+    return out
+
+
+def joint_rule(case):
+    """The stated rule per article: the latest record, or for a marked citation the latest one promulgated before
+    the amendment it names."""
+    out = {}
+    for a in case["articles"]:
+        marked = case["cutoff"] is not None and a["marked"]
+        usable = [r for r in case["records"] if r["field"] == a["field"] and (not marked or r["promulgated"] < a["cutoff"])]
+        out[a["field"]] = usable[-1]["id"] if usable else None
+    return out
 
 
 def assign(fams):
@@ -265,8 +338,15 @@ def date_rule(case, pick):
 def baselines(rows):
     """Accuracy of fixed rules per cell (how far a shortcut goes)."""
     out = {}
-    names = {"last_record": lambda c: c["records"][-1]["id"], "first_record": lambda c: c["records"][0]["id"],
-             "second_to_last_if_constrained": lambda c: c["records"][-2 if c["cutoff"] and len(c["records"]) > 1 else -1]["id"]}
+    if rows and rows[0]["task"] == "joint":
+        per = lambda c, pick: {a["field"]: pick([r["id"] for r in c["records"] if r["field"] == a["field"]], a, c)  # noqa: E731
+                               for a in c["articles"]}
+        names = {"last_record": lambda c: per(c, lambda ids, a, c: ids[-1]),
+                 "second_to_last_if_marked": lambda c: per(c, lambda ids, a, c: ids[-2 if c["cutoff"] and a["marked"] and len(ids) > 1 else -1]),
+                 "second_to_last_if_any_marked": lambda c: per(c, lambda ids, a, c: ids[-2 if c["cutoff"] and len(ids) > 1 else -1])}
+    else:
+        names = {"last_record": lambda c: c["records"][-1]["id"], "first_record": lambda c: c["records"][0]["id"],
+                 "second_to_last_if_constrained": lambda c: c["records"][-2 if c["cutoff"] and len(c["records"]) > 1 else -1]["id"]}
     if rows and rows[0]["task"] == "facts":
         names |= {"in_force_on_earliest_date": lambda c: date_rule(c, "earliest"),
                   "in_force_on_latest_date": lambda c: date_rule(c, "latest")}
@@ -276,7 +356,7 @@ def baselines(rows):
         for c in rows:
             key = c["variant"] + ("" if c["variant"] != "C11" else "_after" if c["after_cutoff"] else "_before")
             n[key] += 1
-            hit[key] += f(c) == c["gold"]
+            hit[key] += f(c) == c["gold"]  # joint: every article right
         out[name] = {k: round(hit[k] / n[k], 4) for k in sorted(n)}
     return out
 
@@ -284,6 +364,33 @@ def baselines(rows):
 def validate(folder):
     """Errors of the written files (an empty list when every check holds)."""
     errors = []
+    for split in ("train", "dev", "test") if (folder / "joint").exists() else ():
+        fams = {}
+        for c in R.read(folder / "joint" / f"{split}.jsonl"):
+            fams.setdefault(c["family_id"], {})[c["variant"]] = c
+            if R.text(c) != c["text"]:
+                errors.append(f"{c['case_id']}: text is not the rendering of the case")
+            if joint_rule(c) != c["gold"]:
+                errors.append(f"{c['case_id']}: the stated rule gives {joint_rule(c)}, gold {c['gold']}")
+            late = [r["id"] for a in c["articles"] if c["cutoff"] is not None and a["marked"]
+                    for r in c["records"] if r["field"] == a["field"] and r["promulgated"] >= a["cutoff"]]
+            if late != c["late_records"]:
+                errors.append(f"{c['case_id']}: late records {c['late_records']} but dates give {late}")
+            if len({r["id"] for r in c["records"]}) != len(c["records"]):
+                errors.append(f"{c['case_id']}: record ids repeat")
+        for fid, cells in fams.items():
+            if set(cells) != set(R.CELLS):
+                errors.append(f"{fid}: cells {sorted(cells)}")
+                continue
+            arts = cells["C11"]["articles"]
+            if not (0 < sum(a["marked"] for a in arts) < len(arts)):
+                errors.append(f"{fid}: a joint family needs a marked and a plain citation")
+            if cells["C00"]["gold"] != cells["C10"]["gold"] or cells["C00"]["gold"] == cells["C01"]["gold"]:
+                errors.append(f"{fid}: joint golds without the toggled records")
+            leak = cells["C11"]["leak_answer"] or {}
+            differ = {f for f in cells["C11"]["gold"] if cells["C11"]["gold"][f] != cells["C01"]["gold"][f]}
+            if differ != set(leak) or bool(leak) != cells["C11"]["after_cutoff"]:
+                errors.append(f"{fid}: the leak outputs are not the outputs the marks change")
     for task in ("cited", "facts"):
         for split in ("train", "dev", "test"):
             rows = R.read(folder / task / f"{split}.jsonl")
@@ -340,7 +447,8 @@ def main(argv=None):
     fams, dropped, facts_dropped = families(rows, timelines, args.precedents)
     by = assign(fams)
     source = json.loads((args.source / "manifest.json").read_text(encoding="utf-8"))
-    for task in ("cited", "facts"):
+    joint = {split: joint_families(by[split], Random(f"sook-real-v1/{args.seed}/joint/{split}")) for split in by}
+    for task in ("cited", "facts", "joint"):
         folder = args.output / task
         folder.mkdir(parents=True, exist_ok=True)
         manifest = {"task": task, "precedents": source["precedents"], "statutes": source["statutes"],
@@ -352,13 +460,20 @@ def main(argv=None):
             manifest["facts_dropped"] = dict(facts_dropped.most_common())
         index = []
         for split in ("train", "dev", "test"):
-            pool = [f for f in by[split] if task == "cited" or "facts" in f]
+            pool = joint[split] if task == "joint" else [f for f in by[split] if task == "cited" or "facts" in f]
             pool.sort(key=lambda f: f["row"]["id"])
             picked = Random(f"sook-real-v1/{args.seed}/{task}/{split}").sample(pool, min(CAPS[split], len(pool)))
             picked.sort(key=lambda f: (f["row"]["date"], f["row"]["id"]))
             out = []
             for n, fam in enumerate(picked, 1):
                 fid = f"real-{task}-{split}-{n:05d}"
+                if task == "joint":
+                    out += joint_cases(fam, fid)
+                    index.append({"family_id": fid, "judgment": fam["judgment"], "source": fam["row"]["source"],
+                                  "articles": [{"field": a["field"], "candidate": a["fam"]["row"]["id"], "marked": a["marked"],
+                                                "article_key": a["fam"]["row"]["article_key"],
+                                                "applied": a["fam"]["row"]["applied"]} for a in fam["articles"]]})
+                    continue
                 if task == "facts":
                     fam = {**fam, "meta": {**fam["meta"], **fam["facts_meta"]}}
                 out += cases(fam, task, fid)
@@ -369,6 +484,16 @@ def main(argv=None):
             (folder / f"{split}.jsonl").write_text(body, encoding="utf-8")
             manifest["files"][f"{split}.jsonl"] = hashlib.sha256(body.encode()).hexdigest()
             meta = [c["meta"] for c in out if c["variant"] == "C11"]
+            if task == "joint":
+                manifest["splits"][split] = {
+                    "eligible_families": len(pool), "families": len(picked), "cases": len(out),
+                    "articles": dict(sorted(Counter(m["n_fields"] for m in meta).items())),
+                    "marked": dict(sorted(Counter(m["n_marked"] for m in meta).items())),
+                    "leak_outputs": dict(sorted(Counter(m["n_leak_outputs"] for m in meta).items())),
+                    "placement": dict(Counter(m["placement"] for m in meta)),
+                    "court_level": dict(Counter(m["court_level"] for m in meta)),
+                    "rule_baselines": baselines(out)}
+                continue
             manifest["splits"][split] = {
                 "eligible_families": len(pool), "families": len(picked), "cases": len(out),
                 "laws": dict(Counter(m["law"] for m in meta).most_common()),
