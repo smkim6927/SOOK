@@ -253,7 +253,8 @@ def hf_encoder(name, pooling="mean", max_length=384, lora=0, revision=None):
 
 
 def make_scorer(encoder, kind, query_prefix="", doc_prefix=""):
-    """`bi`: scale * cos(query, record) + offset. `cross`: a linear head on the query and record encoded together."""
+    """Raw scores: `bi` the cosine of query and record, `cross` a linear head on the two encoded together.
+    `logit` maps a raw score to the usable / excluded logit (a learned scale and offset; calibrate() sets the start)."""
     import torch
     from torch import nn
 
@@ -271,8 +272,23 @@ def make_scorer(encoder, kind, query_prefix="", doc_prefix=""):
                 return self.head(self.encoder(texts)).squeeze(-1)
             q = nn.functional.normalize(self.encoder([query_prefix + t for t in queries]).float(), dim=-1)
             d = nn.functional.normalize(self.encoder([doc_prefix + t for t in docs]).float(), dim=-1)
-            return self.scale * (q[torch.tensor(owner, device=q.device)] * d).sum(-1) + self.offset
+            return (q[torch.tensor(owner, device=q.device)] * d).sum(-1)
+
+        def logit(self, raw):
+            return self.scale * raw + self.offset
     return Scorer()
+
+
+def calibrate(scorer, items, batch):
+    """Start a bi scorer's logit at 20 * (cosine - the median cosine of the data): a cosine alone spans too little
+    for a logit, and where it sits differs by encoder."""
+    import torch
+    if scorer.kind != "bi" or not items:
+        return
+    raw = sorted(s for sc in score(scorer, items[:200], batch) for s in sc)
+    with torch.no_grad():
+        scorer.scale.fill_(20.0)
+        scorer.offset.fill_(-20.0 * raw[len(raw) // 2])
 
 
 PRESETS = (  # (part of the encoder's name, pooling, query prefix, record prefix): each model card's own usage
@@ -333,6 +349,7 @@ def batch_loss(scorer, part, args, reference, stays):
     docs = [r["text"] for it in part for r in it["records"]]
     owner = [i for i, it in enumerate(part) for _ in it["records"]]
     s = scorer([it["query"] for it in part], docs, owner)
+    sharp = 1 / args.temperature if scorer.kind == "bi" else 1.0  # a cosine is sharpened as in contrastive training
     dev = s.device
     usable = torch.tensor([float(r["usable"]) for it in part for r in it["records"]], device=dev)
     ref = torch.tensor([x for it in part for x in reference[it["id"]]], device=dev) if reference else None
@@ -346,24 +363,24 @@ def batch_loss(scorer, part, args, reference, stays):
             mine = own == i
             if not applies[mine].any() or applies[mine].all():
                 continue
-            logits = s[mine] / args.temperature
+            logits = s[mine] * sharp
             loss_ce = loss_ce + -(torch.logsumexp(logits[applies[mine]], 0) - torch.logsumexp(logits, 0))
             w, l_ = s[mine][applies[mine]], s[mine][~applies[mine]]
             rw, rl = ref[mine][applies[mine]], ref[mine][~applies[mine]]
-            loss_pref = loss_pref + preference((w[:, None] / args.temperature).expand(-1, len(l_)), (l_[None, :] / args.temperature).expand(len(w), -1),
-                                               (rw[:, None] / args.temperature).expand(-1, len(rl)), (rl[None, :] / args.temperature).expand(len(rw), -1), args.beta)
+            loss_pref = loss_pref + preference((w[:, None] * sharp).expand(-1, len(l_)), (l_[None, :] * sharp).expand(len(w), -1),
+                                               (rw[:, None] * sharp).expand(-1, len(rl)), (rl[None, :] * sharp).expand(len(rw), -1), args.beta)
             n += 1
         if not n:
             return None, logs
         logs["ce"], logs["pref"] = loss_ce.item() / n, loss_pref.item() / n
         return (args.lam * loss_ce + (1 - args.lam) * loss_pref) / n, logs
-    loss = F.binary_cross_entropy_with_logits(s, usable)
+    loss = F.binary_cross_entropy_with_logits(scorer.logit(s), usable)
     logs["bce"] = loss.item()
     if args.loss == "bce+pref":
         pair = same & (usable[:, None] == 1) & (usable[None, :] == 0)  # (usable, excluded) pairs of one file
         if pair.any():
             a, b = pair.nonzero(as_tuple=True)
-            extra = preference(s[a], s[b], ref[a], ref[b], args.beta)
+            extra = preference(s[a] * sharp, s[b] * sharp, ref[a] * sharp, ref[b] * sharp, args.beta)
             logs["pref"] = extra.item()
             loss = loss + args.weight * extra
     if args.loss == "bce+cons":
@@ -372,7 +389,7 @@ def batch_loss(scorer, part, args, reference, stays):
             index = {i: k for k, i in enumerate(keep)}
             rows = [j for j, o in enumerate(owner) if o in index]
             moved = scorer([stays[part[i]["id"]] for i in keep], [docs[j] for j in rows], [index[owner[j]] for j in rows])
-            extra = F.mse_loss(moved, s[torch.tensor(rows, device=dev)])
+            extra = F.mse_loss(scorer.logit(moved), scorer.logit(s[torch.tensor(rows, device=dev)]))
             logs["cons"] = extra.item()
             loss = loss + args.weight * extra
     return loss, logs
@@ -392,8 +409,12 @@ def train(args):
         cases = {i: c for split in args.train for i, c in R.load_inputs(split, args.real).items()}
         rng = Random(f"admit/{args.seed}/stay")
         stays = {it["id"]: stay_query(cases[it["id"]], rng) for it in items}
+    calibrate(scorer, items, args.batch)
     params = [p for p in scorer.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.01)
+    slow = [p for n, p in scorer.named_parameters() if p.requires_grad and n.startswith("encoder.")]
+    fast = [p for n, p in scorer.named_parameters() if p.requires_grad and not n.startswith("encoder.")]
+    opt = torch.optim.AdamW([{"params": slow, "lr": args.lr, "weight_decay": 0.01},
+                             {"params": fast, "lr": args.head_lr, "weight_decay": 0.0}])
     steps = math.ceil(len(items) / args.batch) * args.epochs
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda k: min(1.0, (k + 1) / max(1, args.warmup)) * max(0.0, 1 - k / steps))
     amp = torch.cuda.is_available()
@@ -521,6 +542,7 @@ def parse(argv=None):
     t.add_argument("--loss", choices=LOSSES, default="bce")
     t.add_argument("--epochs", type=int, default=2)
     t.add_argument("--lr", type=float, default=2e-5)
+    t.add_argument("--head-lr", type=float, default=1e-3, help="learning rate of the scale, offset and head")
     t.add_argument("--warmup", type=int, default=100)
     t.add_argument("--max-steps", type=int)
     t.add_argument("--lam", type=float, default=0.925, help="trpo: weight of InfoNCE (TPOUR: 0.925)")
