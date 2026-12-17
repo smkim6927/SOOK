@@ -194,6 +194,39 @@ class RuleScopeTests(unittest.TestCase):
         if not n:
             self.skipTest("no SOOK-Real files here")
 
+    def test_training_rows_of_the_rule_condition(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("torch is not installed")
+        cases = family()
+        ex = {f"rs:{c['case_id']}": R.example(c, "rs") for c in cases}
+        inputs = {f"rs:{c['case_id']}": c for c in cases}
+        seen = []
+
+        def logps(model, enc, rows, device, **_):
+            seen.append(rows)
+            return None, torch.zeros(len(rows), 2, 5, requires_grad=True), SimpleNamespace(labels=torch.zeros(len(rows), 2, dtype=torch.long), keep=2), None
+
+        real_logps, T.logps = T.logps, logps
+        try:
+            c11 = f"rs:{cases[3]['case_id']}"
+            for cond in ("view-rule", "view-cut-bal"):
+                cfg, log = T.CONDITIONS[cond], {"scope": [], "nll": []}
+                T.step_loss(("scope", c11), cfg, None, None, None, None, ex, [], {}, None, "cpu", log, inputs=inputs)
+                pair = {"a": f"rs:{cases[2]['case_id']}", "b": c11}
+                T.step_loss(("pair", 0), cfg, None, None, None, None, ex, [pair], {}, None, "cpu", log, inputs=inputs)
+        finally:
+            T.logps = real_logps
+        rule, listed = seen[0][0], seen[3][0]  # per condition: the scope row, then the two worlds of the pair
+        self.assertEqual(json.loads(rule[1]), {"until": "2013-10-26", "by": "promulgated", "through": True})
+        self.assertIn('"until" is the limit date', rule[0])
+        self.assertEqual(json.loads(listed[1]), {"late": ["v2"]})
+        # a pair: per world with a cutoff the answer on the rewritten case and the scope row; the answer rows are the same
+        self.assertEqual([r[0][1] for r in seen[1:3]], [r[0][1] for r in seen[4:6]])
+        self.assertEqual(seen[2][1], rule)
+        self.assertEqual(seen[2][0][0], V.view_prompt(cases[3], ["v2"], keep_cutoff=True))
+
     def test_condition(self):
         a, b = T.CONDITIONS["view-rule"], T.CONDITIONS["view-cut-bal"]
         self.assertEqual({k: v for k, v in a.items() if k not in ("scope", "infer")}, {k: v for k, v in b.items() if k != "infer"})
