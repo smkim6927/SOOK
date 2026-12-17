@@ -46,6 +46,15 @@
 #   realeval   SOOK-Real test sets (rs-test, ra-test; v1: REAL_TAG=v1 REAL_DATA=data/processed/lm-real-v1
 #              REAL_SPLITS="rc-test rf-test" -> $lm/eval-real-v1, docs/48) for REAL_RUNS="base <run> ..." and REAL_MODES (default
 #              auto = the run's own decoding; or evaluate modes, e.g. "answer recall cutoff-meta s2a audit view") -> $lm/eval-real/<run>[-<mode>]
+#   probes     evaluation-only probe sets over the real records (docs/52): role (rr), long (rl), and per kind a
+#              moved cutoff (stay, cross) and shifted dates (shiftin, shiftout) -> data/processed/lm-real-probes;
+#              run it before realdata when a variant trains on rr or rl (REAL_VARIANTS="v3-with-rr")
+#   admit      embedding scope modules (docs/52): ADMIT_ENCODER (a hub id), ADMIT_RUNS="bi:bce cross:bce bi:trpo
+#              cross:bce+pref cross:bce+cons" (scorer:loss), ADMIT_KINDS (training kinds, default rs ra rc rj rt),
+#              ADMIT_SPLITS (evaluated), ADMIT_ARGS (further options, named in the folder by ADMIT_TAG)
+#              -> $runs/admit/<encoder>-<scorer>-<loss>[-<tag>]-s<seed>;
+#              ADMIT_RUNS=frozen scores the untrained encoder by cosine (E1). Their lists go to the answer step
+#              with REAL_MODES=view-file REAL_SCOPE=<that folder>/eval in realeval
 #   report     experiments/lm/results-<model>.md
 # Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
 # lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
@@ -209,6 +218,41 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             data/processed/lm-real/manifest.json data/processed/lm-mix/manifest.json \
             $(for v in ${REAL_VARIANTS:-}; do echo "data/processed/lm-real-$v/manifest.json"; done)
         ;;
+    probes)  # docs/52: built from the files realdata unpacked and built; the same bytes on every machine
+        need "$PY_EVAL" PY_EVAL
+        [ -s data/processed/real/multi_statute/test.jsonl ] || { echo "run the realdata stage first"; exit 1; }
+        [ -s data/processed/real/probes-manifest.json ] || "$PY_EVAL" scripts/build_real_probes.py
+        [ -s data/processed/lm-real-probes/manifest.json ] || "$PY_EVAL" -m sook.lm.real --probes
+        "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \
+            data/processed/real/probes-manifest.json data/processed/lm-real-probes/manifest.json
+        ;;
+    admit)  # docs/52: embedding scorers of the scope step, and frozen encoders by cosine (ADMIT_RUNS=frozen)
+        need "$PY_TRAIN" PY_TRAIN
+        enc=${ADMIT_ENCODER:-intfloat/multilingual-e5-base}
+        train=; dev=
+        for k in ${ADMIT_KINDS:-rs ra rc rj rt}; do train="$train $k-train"; dev="$dev $k-dev"; done
+        splits=${ADMIT_SPLITS:-rs-test ra-test rc-test rj-test rt-test rk-test rf-test}
+        for spec in ${ADMIT_RUNS:-frozen bi:bce cross:bce bi:trpo}; do
+            if [ "$spec" = frozen ]; then
+                out="$runs/admit/frozen-$(basename "$enc")"
+                # shellcheck disable=SC2086
+                [ -s "$out/report.json" ] || "$PY_TRAIN" -m sook.lm.admit eval --encoder "$enc" ${ADMIT_ARGS:-} \
+                    --dev $dev --splits $splits --output "$out"
+                continue
+            fi
+            for seed in $SEEDS; do
+                out="$runs/admit/$(basename "$enc")-${spec%%:*}-${spec#*:}${ADMIT_TAG:+-$ADMIT_TAG}-s$seed"
+                # shellcheck disable=SC2086
+                [ -s "$out/log.json" ] || "$PY_TRAIN" -m sook.lm.admit train --encoder "$enc" ${ADMIT_ARGS:-} \
+                    --kind "${spec%%:*}" --loss "${spec#*:}" --seed "$seed" --train $train --dev $dev --output "$out" 2>&1 | tee -a "$out.log"
+                [ -s "$out/log.json" ] || { echo "training failed: $out (see $out.log)"; exit 1; }
+                # shellcheck disable=SC2086
+                [ -s "$out/eval/report.json" ] || "$PY_TRAIN" -m sook.lm.admit eval --encoder "$enc" --scorer "$out" \
+                    --splits $splits --output "$out/eval"
+            done
+        done
+        "$PY_TRAIN" -m sook.lm.admit report $(ls -d "$runs"/admit/frozen-* "$runs"/admit/*/eval 2>/dev/null) | tee "$runs/admit/report.md"
+        ;;
     realeval)  # SOOK-Real test sets: REAL_RUNS="base cad+-s777 view-cut-bal-s777" REAL_MODES="answer view"
         need "$PY_EVAL" PY_EVAL
         [ -s data/processed/lm-real/rs-test.jsonl ] || { echo "run the realdata stage first"; exit 1; }
@@ -220,12 +264,13 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             for mode in ${REAL_MODES:-auto}; do  # auto: the run's own decoding (view for scope-then-answer runs)
                 out="$lm/eval-real${REAL_TAG:+-$REAL_TAG}/$run"; pick=
                 [ "$mode" = auto ] || { out="$out-$mode"; pick="--mode $mode"; }
-                case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
+                case $mode in view|view-oracle|view-rule|view-file) keep=--keep-cutoff ;; *) keep= ;; esac
+                [ "$mode" = view-file ] && out="$out-$(basename "$(dirname "${REAL_SCOPE:?set REAL_SCOPE to an admit eval folder}")")"
                 # shellcheck disable=SC2086
                 [ -s "$out/summary.json" ] || "$PY_EVAL" -m sook.lm.evaluate --model "$MODEL" $adapter $pick $keep \
                     --data "${REAL_DATA:-data/processed/lm-real}" --splits ${REAL_SPLITS:-rs-test ra-test} \
-                    ${REAL_LIMIT:+--limit $REAL_LIMIT} \
-                    --output "$out"
+                    ${REAL_LIMIT:+--limit $REAL_LIMIT} ${REAL_MAXLEN:+--max-model-len $REAL_MAXLEN} \
+                    ${REAL_SCOPE:+--scope-file $REAL_SCOPE} --output "$out"
             done
         done
         ;;

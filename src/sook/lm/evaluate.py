@@ -264,7 +264,8 @@ def view_prompts(args, split, examples, folder, tag, get_generate, mode):
     elif mode == "view-file":  # lists from another scope module (sook.lm.admit); a case it lacks counts as unread
         if not args.scope_file:
             raise SystemExit("--mode view-file needs --scope-file")
-        given = {r["id"]: r["late"] for r in read(args.scope_file)}
+        path = args.scope_file / f"scope-{split}.jsonl" if args.scope_file.is_dir() else args.scope_file
+        given = {r["id"]: r["late"] for r in read(path)}
         late = {e["id"]: given.get(e["id"]) for e in cut}
     else:
         late = dict(gold)
@@ -524,7 +525,7 @@ def parse(argv=None):
     p.add_argument("--mode", choices=("answer", "confidence", "repair", "selective", "recall", "cutoff-meta", "s2a",
                                       "audit") + VIEW_MODES,
                    help="decoding (default: the training condition's, from config.json next to the adapter)")
-    p.add_argument("--scope-file", type=Path, help="view-file: jsonl of {id, late} from another scope module")
+    p.add_argument("--scope-file", type=Path, help="view-file: jsonl of {id, late} from another scope module, or a folder of scope-<split>.jsonl")
     p.set_defaults(tag=None)  # set by --rescore to the tag stored with the replies
     p.add_argument("--keep-cutoff", action=argparse.BooleanOptionalAction, default=None,
                    help="view modes: keep the cutoff line in the rewritten case (default: the condition's setting)")

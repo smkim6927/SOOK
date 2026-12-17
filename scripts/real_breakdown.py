@@ -51,6 +51,17 @@ def conditions(c11, model_cutoff):
     """{condition name: bucket} of a family, read from its C11 case."""
     late = [r for r in c11["records"] if r["id"] in R.late_records(c11)]
     out = {"records": bucket(len(c11["records"]), (2, 3, 5, 8))}
+    if R.kind(c11) in ("role", "long"):  # probes of their own kind (docs/52)
+        m = c11["meta"]
+        out |= {"placement": m["placement"]}
+        if R.kind(c11) == "role":
+            out["cutoff names"] = c11["basis"]
+            new = c11["records"][-1]
+            gap = (date.fromisoformat(new["effective"]) - date.fromisoformat(new["promulgated"])).days
+            out["days promulgation->effect"] = bucket(gap, (30, 90, 180, 365))
+        else:
+            out |= {"articles": str(m["n_articles"]), "excluded records": bucket(m["n_late"], (0, 3, 10, 20))}
+        return out
     if R.kind(c11) == "joint":
         m = c11["meta"]
         return out | {"placement": m["placement"], "articles": str(m["n_fields"]), "marked citations": str(m["n_marked"]),
@@ -62,6 +73,8 @@ def conditions(c11, model_cutoff):
             out["excluded records"] = str(m["n_late"])
         if "relation" in m:
             out["relation"] = c11["relation"]
+            # 20 test subjects also have a training family (19 on another relation, 1 on the same; docs/52)
+            out["subject also in training"] = str(c11["subject"] in TRAIN_SUBJECTS)
         if isinstance(c11["gold"], dict):  # multi: by the count the file asks for
             out["count asked (C)"] = bucket(int(c11["gold"]["C"]), (1, 2, 3, 5))
         return out
@@ -85,6 +98,11 @@ def conditions(c11, model_cutoff):
         # says "the latest one in force" (docs/50): report the families without that ambiguity
         listed = [r["id"] for r in c11["records"]]
         out["effective order = listed order"] = str([r["id"] for r in sorted(c11["records"], key=lambda r: r["effective"])] == listed)
+        # cutoffs of the training files start in the 1960s: earlier decades are years no training file names
+        decade = f"{int(c11['cutoff'][:4]) // 10 * 10}s"
+        out["cutoff decade (order as listed)"] = decade if out["effective order = listed order"] == "True" else "(order differs)"
+        if (c11.get("meta") or {}).get("probe"):
+            out["probe"] = c11["meta"]["probe"]
     else:
         out["outcome"] = c11.get("outcome_class", "?")
         if late:
@@ -99,8 +117,14 @@ def order(v):
     return int(v[1:]) if isinstance(v, str) and v[:1].isalpha() and v[1:].isdigit() else None
 
 
+TRAIN_SUBJECTS = set()  # filled by report() for the TimeQA kinds
+
+
 def report(folder, split, real, model_cutoff):
     cases = R.load_inputs(split, real)
+    train = Path(real) / "tenure" / "train.jsonl"
+    if split[:2] in ("rt", "mt") and not TRAIN_SUBJECTS and train.exists():
+        TRAIN_SUBJECTS.update(c["subject"] for c in R.read(train))
     pred = predictions(folder, split)
     fams = defaultdict(dict)
     for i, c in cases.items():

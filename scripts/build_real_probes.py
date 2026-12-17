@@ -27,7 +27,6 @@ import hashlib
 import json
 from pathlib import Path
 from random import Random
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
