@@ -24,7 +24,7 @@ import re
 
 FIELD = "A"
 KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts", "rj": "joint", "rt": "tenure", "rk": "koleg",
-         "ms": "multi_statute", "mt": "multi_tenure", "rr": "role"}
+         "ms": "multi_statute", "mt": "multi_tenure", "rr": "role", "rl": "long"}
 V0 = ("rs", "ra")  # SOOK-Real v0 (docs/46)
 V1 = V0 + ("rc", "rf")  # + courts' version citations (docs/48)
 V2 = V1 + ("rj", "rt")  # + several citations per judgment, and TimeQA facts (docs/49)
@@ -99,6 +99,15 @@ HEAD["role"] = (
     "(공포) by a cutoff date, versions promulgated after that date do not exist for it. If it says to use only "
     "records in force (시행) by a cutoff date, versions that took effect after that date do not exist for it.")
 ANSWER["role"] = ANSWER["statute"]
+# long (docs/52): many articles of one statute in a file; one is asked about, the cutoff holds for every record
+HEAD["long"] = (
+    "You are given several articles of a Korean statute (A, B, ...), each with its recorded versions (A1, A2, ...) "
+    "with their promulgation (공포) and effective (시행) dates, and a question about one of the articles. The version "
+    "that applies on a date is the latest one of that article in force on that date among the records the query may "
+    "use. If the query says to use only records promulgated by a cutoff date, versions of any article promulgated "
+    "after that date do not exist for it.")
+ANSWER["long"] = ('Answer with one JSON object naming the version that applies to the article asked about: '
+                  '{"versions": {"A": "C1"}, "decisions": {}}.')
 for _k, _ids in (("multi_statute", ("v2", "v1")), ("multi_tenure", ("F2", "F1"))):
     ANSWER[_k] = ('Answer every question in one JSON object: a record by its id, a count by its number, and "none" '
                   f'where there is no such record: {{"versions": {{"A": "{_ids[0]}", "B": "{_ids[1]}", "C": "2", '
@@ -114,6 +123,7 @@ SCOPE_WORDS = {"statute": dict(dated="promulgated (공포)", example='{"late": [
                "tenure": dict(dated="that start", example='{"late": ["F3"]}'),
                "koleg": dict(dated="that took effect (시행)", example='{"late": ["v3"]}')}
 SCOPE_WORDS |= {"multi_statute": SCOPE_WORDS["statute"], "multi_tenure": SCOPE_WORDS["tenure"],
+                "long": dict(dated="promulgated (공포)", example='{"late": ["B3", "D2"]}'),
                 "role": dict(dated="promulgated (공포) or put in force (시행), whichever date the query names,",
                              example='{"late": ["v3"]}')}
 # v1 kinds: the constraint is not a stated date, so each has its own wording (the v0 wording above is frozen: runs
@@ -138,7 +148,7 @@ SCOPE_TAILS = {"joint": SCOPE_TAIL.replace('"v3"', '"A3"')}  # an example id of 
 # dates of the records. BY: per kind, the record dates a rule may name and the field that holds each. A kind that
 # is not here (facts: the date has to be inferred from the account of the case) keeps the list.
 _LAW = {"promulgated": "promulgated", "effective": "effective"}
-BY = {"statute": _LAW, "multi_statute": _LAW, "cited": _LAW, "joint": _LAW, "role": _LAW,
+BY = {"statute": _LAW, "multi_statute": _LAW, "cited": _LAW, "joint": _LAW, "role": _LAW, "long": _LAW,
       "appeal": {"pronounced": "date"}, "tenure": {"start": "start"}, "multi_tenure": {"start": "start"},
       "koleg": {"effective": "start"}}
 RULE = ('Scope: do not answer yet, and do not name the record that applies. State the limit that {source} sets on the '
@@ -159,7 +169,7 @@ RULE_WORDS = {
     "cited": dict(source="the citation", form="YYYY-MM-DD", bys=_LAW_BYS,
                   example='{"until": "2007-12-21", "by": "promulgated", "through": false}'),
 }
-RULE_WORDS |= {"role": RULE_WORDS["statute"], "multi_statute": RULE_WORDS["statute"] | {"source": "the file"},
+RULE_WORDS |= {"role": RULE_WORDS["statute"], "long": RULE_WORDS["statute"], "multi_statute": RULE_WORDS["statute"] | {"source": "the file"},
                "multi_tenure": RULE_WORDS["tenure"] | {"source": "the file"}}
 RULE_JOINT = ('Scope: do not answer yet, and do not name the versions the citations denote. For each article, state the '
               'limit its citation sets on the records of that article, as one JSON object with one entry per article. '
@@ -211,6 +221,16 @@ def text(data, records=None, cutoff=False):
                       for r in records if r["field"] == a["field"]]
             lines.append(f"인용: {a['citation'] if cutoff is not None and a['marked'] else a['article']}")
         lines.append("각 인용이 가리키는 판본은?")
+        return "\n".join(lines)
+    if kind(data) == "long":
+        lines = []
+        for a in data["articles"]:
+            lines += [f"[{a['field']}] 조문: {a['article']}", "기록:"]
+            lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}"
+                      for r in records if r["field"] == a["field"]]
+        lines.append(f"{data['target']}에 [{data['asked']}] 조문에 적용되는 판본은?")
+        if cutoff:
+            lines.append(f"{cutoff}까지 공포된 기록만 사용한다.")
         return "\n".join(lines)
     if kind(data) == "multi_statute":
         lines = [f"조문: {data['article']}", "기록:"]
@@ -281,7 +301,7 @@ def late_records(data):
         return []
     if kind(data) in ("cited", "facts", "joint"):  # the court fixed the version: every record after it is excluded
         return list(data["late_records"])
-    when = {"statute": "promulgated", "multi_statute": "promulgated", "appeal": "date"}.get(kind(data), "start")
+    when = {"statute": "promulgated", "multi_statute": "promulgated", "long": "promulgated", "appeal": "date"}.get(kind(data), "start")
     if kind(data) == "role":
         when = data["basis"]
     return [r["id"] for r in data["records"] if r[when] > data["cutoff"]]
@@ -532,6 +552,23 @@ def build(real, output, synth=None, mix=None, size=None, seed=911, kinds=V0, fam
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
+PROBES = ("stay", "cross", "shiftin", "shiftout")  # scripts/build_real_probes.py; plus the role and long test sets
+
+
+def build_probes(real, output):
+    """An lm folder of the evaluation-only probe splits found under `real` (docs/52): <kind>-<probe> for every
+    probe file, rr-test and rl-test. Its own folder, so the training folders keep their manifests."""
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = {"files": {}, "counts": {}}
+    for source, folder in KINDS.items():
+        names = [n for n in PROBES if (Path(real) / folder / f"{n}.jsonl").exists()]
+        names += ["test"] if source in ("rr", "rl") and (Path(real) / folder / "test.jsonl").exists() else []
+        for name in names:
+            cases = read(Path(real) / folder / f"{name}.jsonl")
+            write(output, f"{source}-{name}", [example(c, source) for c in cases], pairs_of(cases, source), manifest)
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 # --- the 2x2 summary of a real split ---------------------------------------------------------------
 
 def fam_rows(examples, got):
@@ -584,6 +621,11 @@ def groups(rows):
             out[f"tier_{t}"] = [r for r in rows if r["meta"].get("facts_tier") == t]
     if any(r["meta"].get("kind", "").startswith("multi") for r in rows):  # multi: longer histories
         out["records_4plus"] = [r for r in rows if r["meta"].get("n_records", 0) >= 4]
+    for key in ("probe", "basis"):  # probes: per transformation; role: per date the cutoff names
+        for v in sorted({r["meta"][key] for r in rows if key in r["meta"]}):
+            out[f"{key}_{v}"] = [r for r in rows if r["meta"].get(key) == v]
+    for n in sorted({r["meta"]["n_articles"] for r in rows if "n_articles" in r["meta"]}):  # long: by file size
+        out[f"long_{n}"] = [r for r in rows if r["meta"].get("n_articles") == n]
     for n in (2, 3):  # joint: by the number of articles in the file
         if any(r["meta"].get("n_fields") == n for r in rows):
             out[f"articles_{n}"] = [r for r in rows if r["meta"].get("n_fields") == n]
@@ -629,11 +671,14 @@ def main(argv=None):
     p.add_argument("--mix", type=Path, default=Path("data/processed/lm-mix"))
     p.add_argument("--no-mix", action="store_true")
     p.add_argument("--size", type=int, help="training examples per folder (default: the synthetic training set's)")
+    p.add_argument("--probes", action="store_true", help="write the probe splits under --real to <output>-probes")
     p.add_argument("--variant", help="a real-only training variant, written to <output>-<variant>: v1 = rs ra rc rf; "
                                      "v2 = v1 + rj rt; v3 = v2 + ms mt; one kind code = that kind only; then "
                                      "-no-<kind> to hold a kind out and -f<N> for N training families per kind "
                                      "(v3-no-ms-no-mt, v3-f50)")
     args = p.parse_args(argv)
+    if args.probes:
+        return build_probes(args.real, args.output.with_name(f"{args.output.name}-probes"))
     synth = args.synth if (args.synth / "train.jsonl").exists() else None
     if args.variant:
         size = args.size or (sum(1 for _ in (synth / "train.jsonl").open(encoding="utf-8")) if synth else None)
