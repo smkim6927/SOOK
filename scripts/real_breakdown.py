@@ -81,6 +81,10 @@ def conditions(c11, model_cutoff):
             out["days cutoff->late"] = bucket(gap, (30, 180, 365, 1095))
             out["late in force on promulgation"] = str(late[0]["promulgated"] == late[0]["effective"])
         out["texts differ as shown"] = str(c11.get("shown_text_differs"))
+        # where a later-promulgated version took effect earlier, the v0 gold follows the listing while the prompt
+        # says "the latest one in force" (docs/50): report the families without that ambiguity
+        listed = [r["id"] for r in c11["records"]]
+        out["effective order = listed order"] = str([r["id"] for r in sorted(c11["records"], key=lambda r: r["effective"])] == listed)
     else:
         out["outcome"] = c11.get("outcome_class", "?")
         if late:
