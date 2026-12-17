@@ -94,6 +94,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual((c11["asked"], c11["gold"], c11["leak_answer"]), ("B", "B2", "B3"))
         self.assertEqual(c11["late_records"], ["A3", "B3", "C3", "D3"])  # the cutoff holds for every article
         self.assertEqual(c10["late_records"], ["A3", "C3", "D3"])
+        self.assertIsNone(c10["leak_answer"])  # late records of other articles do not move the answer
         self.assertIn("2021-01-14에 [B] 조문에 적용되는 판본은?", c11["text"])
         self.assertEqual(R.view_prompt(c11, c11["late_records"], keep_cutoff=True).count("3: 공포"), 0)
         self.assertEqual(R.rule_late(c11, R.read_rule(R.scope_rule(c11), c11)), c11["late_records"])

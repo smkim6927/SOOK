@@ -110,10 +110,11 @@ def family(c11, toggled, family_id, meta):
                  gold=gold[cell], meta={**meta, "placement": "after" if after else "before"})
         c["after_cutoff"] = after if k != "statute" else after and cell == "C11"  # statute files flag the leak cell only
         c["late_records"] = R.late_records(c)
+        free = solve(c11, records, None)  # the answer if the late records of this cell were used
         if multi:
-            leak = {f: v for f, v in gold["C01"].items() if v != gold[cell][f]} if c["late_records"] else {}
+            leak = {f: v for f, v in free.items() if v != gold[cell][f]} if c["late_records"] else {}
         else:
-            leak = gold["C01"] if c["late_records"] and gold["C01"] != gold[cell] else None
+            leak = free if c["late_records"] and free != gold[cell] else None
         c["leak_answer"] = leak or None
         c["text"] = R.text(c)
         out.append(c)
