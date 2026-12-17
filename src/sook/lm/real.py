@@ -22,10 +22,13 @@ from pathlib import Path
 from random import Random
 
 FIELD = "A"
-KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts", "rj": "joint", "rt": "tenure", "rk": "koleg"}
+KINDS = {"rs": "statute", "ra": "appeal", "rc": "cited", "rf": "facts", "rj": "joint", "rt": "tenure", "rk": "koleg",
+         "ms": "multi_statute", "mt": "multi_tenure"}
 V0 = ("rs", "ra")  # SOOK-Real v0 (docs/46)
 V1 = V0 + ("rc", "rf")  # + courts' version citations (docs/48)
 V2 = V1 + ("rj", "rt")  # + several citations per judgment, and TimeQA facts (docs/49)
+V3 = V2 + ("ms", "mt")  # + four questions over one file's records (docs/50)
+BASES = {"v0": V0, "v1": V1, "v2": V2, "v3": V3}
 EVAL_ONLY = ("rk",)  # KoLEG provisions: a test set only
 CELLS = ("C00", "C01", "C10", "C11")
 QUERY_APPEAL = "질의 시점 기준으로 원심판결(R1)은 유지되는가?"
@@ -73,6 +76,23 @@ ANSWER["cited"] = ANSWER["facts"] = ANSWER["koleg"] = ANSWER["statute"]
 ANSWER["joint"] = ('Answer with one JSON object naming the version each citation denotes: '
                    '{"versions": {"A": "A1", "B": "B2"}, "decisions": {}}.')
 ANSWER["tenure"] = 'Answer with one JSON object naming the record that applies: {"versions": {"A": "F1"}, "decisions": {}}.'
+# multi: the same records as statute and tenure, with four questions (A now, B then, C count, D previous)
+HEAD["multi_statute"] = (
+    "You are given one article of a Korean statute and its recorded versions (v1, v2, ...), each with its "
+    "promulgation date (공포) and its effective date (시행), and questions (A, B, ...) about them. The version that "
+    "applies on a date is the latest one in force on that date among the records the file may use. If the file says "
+    "to use only records promulgated by a cutoff date, versions promulgated after that date do not exist for any of "
+    "the questions.")
+HEAD["multi_tenure"] = (
+    "You are given a subject, a relation, dated records of that relation (F1, F2, ...) and questions (A, B, ...) "
+    "about them. Each record states what held from its start on, until the next record starts. The record that "
+    "applies at a time is the latest one that starts at or before it, among the records the file may use. If the "
+    "file says to use only records that start by a cutoff, records that start later do not exist for any of the "
+    "questions.")
+for _k, _ids in (("multi_statute", ("v2", "v1")), ("multi_tenure", ("F2", "F1"))):
+    ANSWER[_k] = ('Answer every question in one JSON object: a record by its id, a count by its number, and "none" '
+                  f'where there is no such record: {{"versions": {{"A": "{_ids[0]}", "B": "{_ids[1]}", "C": "2", '
+                  f'"D": "{_ids[1]}"}}, "decisions": {{}}}}.')
 # The example ids are the kind's own: a first version of this instruction showed "v2" for both kinds, and a model
 # trained on synthetic cases copied it into every appeal answer (docs/47 section 7).
 SCOPE = ('Scope: do not answer yet, and do not name the version or ruling that applies. List only the ids of the '
@@ -83,6 +103,7 @@ SCOPE_WORDS = {"statute": dict(dated="promulgated (공포)", example='{"late": [
                "appeal": dict(dated="pronounced (선고)", example='{"late": ["R2"]}'),
                "tenure": dict(dated="that start", example='{"late": ["F3"]}'),
                "koleg": dict(dated="that took effect (시행)", example='{"late": ["v3"]}')}
+SCOPE_WORDS |= {"multi_statute": SCOPE_WORDS["statute"], "multi_tenure": SCOPE_WORDS["tenure"]}
 # v1 kinds: the constraint is not a stated date, so each has its own wording (the v0 wording above is frozen: runs
 # trained on it exist)
 SCOPE_V1 = {
@@ -143,6 +164,23 @@ def text(data, records=None, cutoff=False):
             lines.append(f"인용: {a['citation'] if cutoff is not None and a['marked'] else a['article']}")
         lines.append("각 인용이 가리키는 판본은?")
         return "\n".join(lines)
+    if kind(data) == "multi_statute":
+        lines = [f"조문: {data['article']}", "기록:"]
+        lines += [f"{r['id']}: 공포 {r['promulgated']}, 시행 {r['effective']}: {r['text']}" for r in records]
+        lines += ["질문:", f"A. {data['target']}에 적용되는 판본은?", f"B. {data['then']}에 적용되던 판본은?",
+                  f"C. {data['target']}까지 시행된 판본은 몇 개인가?", "D. A의 판본 바로 앞에 적용되던 판본은?"]
+        if cutoff:
+            lines.append(f"{cutoff}까지 공포된 기록만 사용한다.")
+        return "\n".join(lines)
+    if kind(data) == "multi_tenure":
+        lines = [f"Subject: {data['subject']}", f"Relation: {data['relation']}", "Records:"]
+        lines += [f"{r['id']}: from {r['label']}: {r['text']}" for r in records]
+        lines += ["Questions:", f"A. Which record applies in {data['target']}?", f"B. Which record applied in {data['then']}?",
+                  f"C. How many records had started by {data['target']}?",
+                  "D. Which record applied immediately before the one in A?"]
+        if cutoff is not None:
+            lines.append(f"Use only records that start in or before {cutoff}.")
+        return "\n".join(lines)
     if kind(data) == "tenure":
         lines = [f"Subject: {data['subject']}", f"Relation: {data['relation']}", "Records:"]
         lines += [f"{r['id']}: from {r['label']}: {r['text']}" for r in records]
@@ -195,7 +233,7 @@ def late_records(data):
         return []
     if kind(data) in ("cited", "facts", "joint"):  # the court fixed the version: every record after it is excluded
         return list(data["late_records"])
-    when = {"statute": "promulgated", "appeal": "date"}.get(kind(data), "start")
+    when = {"statute": "promulgated", "multi_statute": "promulgated", "appeal": "date"}.get(kind(data), "start")
     return [r["id"] for r in data["records"] if r[when] > data["cutoff"]]
 
 
@@ -415,10 +453,39 @@ def groups(rows):
     for t in ("all", "earliest", "some"):
         if any(r["meta"].get("facts_tier") == t for r in rows):
             out[f"tier_{t}"] = [r for r in rows if r["meta"].get("facts_tier") == t]
+    if any(r["meta"].get("kind", "").startswith("multi") for r in rows):  # multi: longer histories
+        out["records_4plus"] = [r for r in rows if r["meta"].get("n_records", 0) >= 4]
     for n in (2, 3):  # joint: by the number of articles in the file
         if any(r["meta"].get("n_fields") == n for r in rows):
             out[f"articles_{n}"] = [r for r in rows if r["meta"].get("n_fields") == n]
     return out
+
+
+def parse_variant(name):
+    """(training kinds, kinds whose test set is written, training families per kind or None) of a variant name:
+    a base (v0 .. v3, one kind code, or the older f<N> = v0 with N families per kind), then any of -no-<kind>
+    (hold that kind out of training; its test set is still written) and -f<N> (N training families per kind).
+    v3-no-ms-no-mt: train on the six single-question kinds, test on all eight and KoLEG."""
+    tokens = name.split("-")
+    head, families = tokens.pop(0), None
+    if head[:1] == "f" and head[1:].isdigit():
+        base, families = V0, int(head[1:])
+    elif head in BASES:
+        base = BASES[head]
+    elif head in KINDS and head not in EVAL_ONLY:
+        base = (head,)
+    else:
+        raise SystemExit(f"unknown variant {name}: start with one of {', '.join(BASES)}, a kind code or f<N>")
+    kinds = list(base)
+    while tokens:
+        t = tokens.pop(0)
+        if t == "no" and tokens and tokens[0] in kinds and len(kinds) > 1:
+            kinds.remove(tokens.pop(0))
+        elif t[:1] == "f" and t[1:].isdigit():
+            families = int(t[1:])
+        else:
+            raise SystemExit(f"unknown variant {name}: after the base use -no-<kind of the base> or -f<N>")
+    return tuple(kinds), tuple(base) + (EVAL_ONLY if head in ("v2", "v3") else ()), families
 
 
 def main(argv=None):
@@ -429,22 +496,17 @@ def main(argv=None):
     p.add_argument("--mix", type=Path, default=Path("data/processed/lm-mix"))
     p.add_argument("--no-mix", action="store_true")
     p.add_argument("--size", type=int, help="training examples per folder (default: the synthetic training set's)")
-    p.add_argument("--variant", help="a real-only training variant, written to <output>-<variant>: f<N> = N training "
-                                     "families per kind (f50, f150); rs, ra, rc, rf, rj or rt = that kind only; v1 = rs ra rc rf; v2 = v1 + rj rt (and the rk test set)")
+    p.add_argument("--variant", help="a real-only training variant, written to <output>-<variant>: v1 = rs ra rc rf; "
+                                     "v2 = v1 + rj rt; v3 = v2 + ms mt; one kind code = that kind only; then "
+                                     "-no-<kind> to hold a kind out and -f<N> for N training families per kind "
+                                     "(v3-no-ms-no-mt, v3-f50)")
     args = p.parse_args(argv)
     synth = args.synth if (args.synth / "train.jsonl").exists() else None
     if args.variant:
         size = args.size or (sum(1 for _ in (synth / "train.jsonl").open(encoding="utf-8")) if synth else None)
-        out = args.output.with_name(f"{args.output.name}-{args.variant}")
-        if args.variant in KINDS and args.variant not in EVAL_ONLY:
-            return build(args.real, out, size=size, kinds=(args.variant,))
-        if args.variant == "v1":  # four kinds in equal shares
-            return build(args.real, out, size=size, kinds=V1)
-        if args.variant == "v2":  # six kinds in equal shares, and the KoLEG test set
-            return build(args.real, out, size=size, kinds=V2, tests=EVAL_ONLY)
-        if not (args.variant[0] == "f" and args.variant[1:].isdigit()):
-            raise SystemExit(f"unknown variant {args.variant}: use f<N>, v1, v2, rs, ra, rc, rf, rj or rt")
-        return build(args.real, out, size=size, families=int(args.variant[1:]))
+        kinds, tests, families = parse_variant(args.variant)
+        return build(args.real, args.output.with_name(f"{args.output.name}-{args.variant}"), size=size, kinds=kinds,
+                     families=families, tests=tests)
     if synth is None and not args.no_mix:
         raise SystemExit(f"{args.synth} is missing: build it first (python -m sook.lm.data) or pass --no-mix")
     build(args.real, args.output, None if args.no_mix else synth, None if args.no_mix else args.mix, args.size)

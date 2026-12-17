@@ -49,9 +49,10 @@
 #   report     experiments/lm/results-<model>.md
 # Training data (docs/47 table 4): TRAIN_DATA=real or TRAIN_DATA=mix trains every stage on data/processed/lm-real or
 # lm-mix and keeps those runs apart in $runs/lm-<model>-real or -mix; unset, the synthetic data/processed/lm.
-# Variants: REAL_VARIANTS="f50 f150 rs ra v1 rc rf v2 rj rt" STAGES=realdata builds lm-real-f50 (50 real families per
-# kind), lm-real-rs (statutes only), lm-real-v1 (rs ra rc rf, docs/48), lm-real-v2 (v1 + rj rt and the rk test set,
-# docs/49), ...; train on one with TRAIN_DATA=real-f50.
+# Variants: REAL_VARIANTS="f50 rs v1 v2 v3 v3-no-ms-no-mt v3-f50" STAGES=realdata builds lm-real-f50 (50 real families
+# per kind), lm-real-rs (statutes only), lm-real-v1 (rs ra rc rf, docs/48), lm-real-v2 (v1 + rj rt and the rk test set,
+# docs/49), lm-real-v3 (v2 + ms mt, docs/50), lm-real-v3-no-ms-no-mt (those two held out of training; their test sets
+# are still written), ...; train on one with TRAIN_DATA=real-f50.
 set -eu
 cd "$(dirname "$0")/../.."
 PY_EVAL=${PY_EVAL:-./.venv-bench/bin/python}
@@ -189,6 +190,9 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v1.zip').extractall('data/processed/real')"
         [ -s data/processed/real/joint/test.jsonl ] && [ -s data/processed/real/tenure/test.jsonl ] \
             || "$PY_EVAL" -c "import zipfile; zipfile.ZipFile('data/release/SOOK-Real-v2.zip').extractall('data/processed/real')"
+        # multi (docs/50): four questions over the statute and tenure records, derived from the files unpacked above
+        [ -s data/processed/real/multi_statute/test.jsonl ] && [ -s data/processed/real/multi_tenure/test.jsonl ] \
+            || "$PY_EVAL" scripts/build_real_multi.py
         # KoLEG carries no licence file, so its test set is built here from the public repository (a fixed commit)
         # instead of being shipped; without network the rk-test split is skipped
         if [ ! -s data/processed/real/koleg/test.jsonl ]; then
@@ -202,7 +206,8 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             [ -s "data/processed/lm-real-$v/manifest.json" ] || "$PY_EVAL" -m sook.lm.real --variant "$v"
         done
         "$PY_EVAL" -c "import hashlib, sys; [print(hashlib.sha256(open(p, 'rb').read()).hexdigest()[:12], p) for p in sys.argv[1:]]" \
-            data/processed/lm-real/manifest.json data/processed/lm-mix/manifest.json
+            data/processed/lm-real/manifest.json data/processed/lm-mix/manifest.json \
+            $(for v in ${REAL_VARIANTS:-}; do echo "data/processed/lm-real-$v/manifest.json"; done)
         ;;
     realeval)  # SOOK-Real test sets: REAL_RUNS="base cad+-s777 view-cut-bal-s777" REAL_MODES="answer view"
         need "$PY_EVAL" PY_EVAL

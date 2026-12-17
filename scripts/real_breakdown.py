@@ -34,6 +34,7 @@ def predictions(folder, split):
         for row in R.read(path):
             obj = last_json(row["reply"] or "")
             value = obj.get("versions") if isinstance(obj, dict) and isinstance(obj.get("versions"), dict) else None
+            value = value and {str(k): str(v) for k, v in value.items()}  # as the scorer reads them (a count may be a number)
             if name == "replies.jsonl" or value is not None:
                 out[row["id"]] = value  # {output: value}; None when the reply does not parse
     return out
@@ -54,13 +55,15 @@ def conditions(c11, model_cutoff):
         m = c11["meta"]
         return out | {"placement": m["placement"], "articles": str(m["n_fields"]), "marked citations": str(m["n_marked"]),
                       "leak outputs": str(m["n_leak_outputs"]), "court": m["court_level"]}
-    if R.kind(c11) in ("tenure", "koleg"):
+    if R.kind(c11) in ("tenure", "koleg", "multi_statute", "multi_tenure"):
         m = c11["meta"]
         out |= {"placement": m["placement"]}
         if m["placement"] == "after":
             out["excluded records"] = str(m["n_late"])
         if "relation" in m:
             out["relation"] = c11["relation"]
+        if isinstance(c11["gold"], dict):  # multi: by the count the file asks for
+            out["count asked (C)"] = bucket(int(c11["gold"]["C"]), (1, 2, 3, 5))
         return out
     if R.kind(c11) in ("cited", "facts"):  # v1: the builder's own descriptors
         m = c11["meta"]
@@ -100,6 +103,7 @@ def report(folder, split, real, model_cutoff):
         fams[c["family_id"]][c["variant"]] = (i, c)
     table = defaultdict(lambda: defaultdict(lambda: [0, 0]))  # (condition, bucket) -> cell -> [wrong, n]
     direction = defaultdict(lambda: defaultdict(int))
+    by_field = defaultdict(lambda: defaultdict(int))  # several outputs: which one is wrong
     for cells in fams.values():
         if set(cells) != set(CELLS) or not all(i in pred for i, _ in cells.values()):
             continue
@@ -118,6 +122,8 @@ def report(folder, split, real, model_cutoff):
                 if f in leak and got.get(f) == leak[f]:
                     kind = "leak value"
                 direction[cell][kind] += 1
+                if len(gold) > 1:
+                    by_field[cell][f] += 1
     print(f"\n### {folder.name} / {split} ({table[('all', '')]['C00'][1]} families)\n")
     print("| condition | n | " + " | ".join(f"E_{c}" for c in CELLS) + " | E_C11 - E_C10 |")
     print("|---|---:|" + "---:|" * (len(CELLS) + 1))
@@ -127,6 +133,9 @@ def report(folder, split, real, model_cutoff):
               + f" | {rate['C11'] - rate['C10']:+.1f} |")
     print("\nwrong outputs by kind: " + "; ".join(f"{c}: " + ", ".join(f"{k} {v}" for k, v in sorted(direction[c].items()))
                                                  for c in CELLS if direction[c]))
+    if by_field:
+        print("wrong outputs by question: " + "; ".join(f"{c}: " + ", ".join(f"{k} {v}" for k, v in sorted(by_field[c].items()))
+                                                        for c in CELLS if by_field[c]))
 
 
 def main(argv=None):
