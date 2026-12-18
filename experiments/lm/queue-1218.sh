@@ -5,7 +5,7 @@
 # 1  no training: the real-v3 adapters (seed 777) on the probes and on the v3 tests not evaluated yet (rs ra rc rt);
 #    the base model on rr-test, rl-test, rs-cross by answer, list scope and rule scope
 # 2  A: view-rule on real-v3, seed 777, then the v3 tests and the probes
-# 3  seeds 911 and 123 of cad+, view-cut-bal and view-rule on real-v3, on the v3 tests
+# 3  seeds 911 and 4041 of cad+, view-cut-bal and view-rule on real-v3, on the v3 tests
 # 4  embedding scope modules: four frozen encoders, five trained scorers and the TPOUR-style run at lambda 0.5
 # 5  G: the view-cut-bal answer step on the lists of the trained cross-bce scorer
 # 6  learning curve: 50 / 200 / 800 training families per kind x (cad+, view-cut-bal, view-rule)
@@ -61,7 +61,7 @@ for step in "$@"; do
         probes real-v3 view-rule-s777
         ;;
     3)
-        for seed in 911 123; do
+        for seed in 911 4041; do
             v3 real-v3 "cad+-s$seed view-cut-bal-s$seed view-rule-s$seed" "train realeval" "cad+ view-cut-bal view-rule" "$seed"
         done
         ;;
