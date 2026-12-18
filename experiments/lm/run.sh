@@ -349,7 +349,7 @@ for stage in ${STAGES:-data diag factorial atoke train eval report}; do
             # prompt-only comparisons on the split pair that shows the leak (docs/44 3.7): recall (Asai-style),
             # view and view-oracle (scope-then-answer, cutoff line kept), view-list(-oracle) (list, no rewrite)
             for mode in ${API_MODES:-}; do
-                case $mode in view|view-oracle) keep=--keep-cutoff ;; *) keep= ;; esac
+                case $mode in view|view-oracle|view-rule) keep=--keep-cutoff ;; *) keep= ;; esac
                 if [ "$mode" = view-list ]; then  # the same scope replies as view: the list is used, not rewritten
                     for f in "$runs/api-lm/$name-view"/*/scopes.jsonl; do
                         [ -f "$f" ] || continue

@@ -108,6 +108,11 @@ for p in sorted(glob.glob(f"{sys.argv[1]}/lm-Qwen3-8B-real-v3*/eval-real-*/*/*/m
         print("|", " | ".join(part[-5:-1]), "|", " | ".join(f"{100 * s[k]:.1f}" if s.get(k) is not None else ""
                                                          for k in ("exact", "precision", "recall", "rule_exact")), "|")
 E
+            echo "## multi_statute: wrong outputs by question (real-v3, seed 777)"
+            v=$R/lm-Qwen3-8B-real-v3/eval-real-v3
+            have=$(for r in cad+-s777 view-cut-bal-s777 view-rule-s777; do if [ -s "$v/$r/ms-test/metrics.json" ]; then printf '%s ' "$v/$r"; fi; done)
+            # shellcheck disable=SC2086
+            [ -z "$have" ] || "$PY" scripts/real_breakdown.py $have --split ms-test
             echo "## embedding scope modules"
             cat "$R/admit/report.md" 2>/dev/null || echo "(not run yet)"
         } | tee "$out"
