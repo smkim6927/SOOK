@@ -422,6 +422,7 @@ def run(args, generate=None):
               + (f", draft {res['draft']['joint']:.3f}" if "draft" in res else "")
               + (f", ECE {res['calibration']['ece']:.3f}" if res.get("calibration", {}).get("ece") is not None else ""),
               flush=True)
+    summary["truncated"] = getattr(state["generate"], "truncated", None)  # prompts cut in the middle to fit
     if getattr(state["generate"], "usage", None):  # API runs: tokens and cost of this invocation
         summary["api_usage"] = state["generate"].usage
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

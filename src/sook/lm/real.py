@@ -585,7 +585,10 @@ def fam_rows(examples, got):
         pred = {k: got.get(e["id"], {}) for k, e in cells.items()}
         # statute cases carry the family's flag on C11 only; appeal cases on every cell
         row = {"family": fam, "after": cells["C11"]["factorial"]["after_cutoff"], "level": 0,
-               "meta": cells["C00"].get("meta", {})}
+               "meta": cells["C00"].get("meta", {}),
+               # the leak effect E_C11 - E_C10 reads as leakage only where the two cells share the gold (not so in
+               # joint files, whose other articles must still be applied in C11)
+               "same_gold": gold["C10"] == gold["C11"]}
         for k in CELLS:
             row[k] = all(pred[k].get(f) == v for f, v in gold[k].items())
         for t in (0, 1):
@@ -626,6 +629,8 @@ def groups(rows):
             out[f"{key}_{v}"] = [r for r in rows if r["meta"].get(key) == v]
     for n in sorted({r["meta"]["n_articles"] for r in rows if "n_articles" in r["meta"]}):  # long: by file size
         out[f"long_{n}"] = [r for r in rows if r["meta"].get("n_articles") == n]
+    for law in sorted({r["meta"]["law"] for r in rows if r["meta"].get("law")}):  # few statutes carry a set
+        out[f"law_{law}"] = [r for r in rows if r["meta"].get("law") == law]
     for n in (2, 3):  # joint: by the number of articles in the file
         if any(r["meta"].get("n_fields") == n for r in rows):
             out[f"articles_{n}"] = [r for r in rows if r["meta"].get("n_fields") == n]

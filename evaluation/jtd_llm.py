@@ -196,12 +196,15 @@ class SchemaError(ValueError):
 
 
 def last_json(text):
-    """The last top-level JSON object in `text`, or None."""
+    """The last top-level JSON object in `text`, or None. None too when the text ends inside an object that never
+    closes (a reply cut by the token budget): the complete objects nested in it are not the answer."""
     decoder, found, i = json.JSONDecoder(), None, text.find("{")
     while i != -1:
         try:
             obj, end = decoder.raw_decode(text, i)
         except ValueError:
+            if text.count("{", i) > text.count("}", i):  # shortcut: braces inside strings are counted too
+                return None
             i = text.find("{", i + 1)
             continue
         if isinstance(obj, dict):

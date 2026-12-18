@@ -94,6 +94,8 @@ def _frac(sample, key_):
 def summarize(fam_rows):
     ci = lambda f: cluster_bootstrap(fam_rows, f, unit="family", draws=1000) if len(fam_rows) > 1 else None  # noqa: E731
     res = {"families": len(fam_rows)}
+    all4 = lambda s: sum(all(r[c] for c in CELLS) for r in s) / len(s) if s else None  # noqa: E731
+    res["all_cells"] = {"rate": all4(fam_rows), "ci": ci(all4)}  # families with every cell right
     for c in CELLS:
         res[f"E_{c}"] = {"rate": _err(fam_rows, c), "ci": ci(lambda s, c=c: _err(s, c))}
     res["interaction"] = {"rate": _inter(fam_rows), "ci": ci(_inter)}
@@ -108,7 +110,10 @@ def summarize(fam_rows):
         for c in ("C10", "C11"):
             res[f"E_{c}_{half}"] = {"rate": _err(part, c), "ci": ci_part(lambda s, c=c: _err(s, c))}
         diff = lambda s: None if not s else _err(s, "C11") - _err(s, "C10")  # noqa: E731
-        res[f"leak_effect" if keep else "apply_cost"] = {"rate": diff(part), "ci": ci_part(diff)}
+        if keep:  # only families whose C10 and C11 share the gold: elsewhere the gap is not leakage
+            part = [r for r in part if r.get("same_gold", True)]
+            ci_part = lambda f, part=part: cluster_bootstrap(part, f, unit="family", draws=1000) if len(part) > 1 else None  # noqa: E731
+        res["leak_effect" if keep else "apply_cost"] = {"rate": diff(part), "ci": ci_part(diff)}
     res["revise_cost"] = {"rate": None if not fam_rows else _err(fam_rows, "C01") - _err(fam_rows, "C00"),
                           "ci": ci(lambda s: _err(s, "C01") - _err(s, "C00"))}
     return res

@@ -123,6 +123,9 @@ class RunnerTests(unittest.TestCase):
     def test_schema_and_reply_parsing(self):
         self.assertEqual(jtd_llm.last_json('a {"x": 1} b {"y": {"z": 2}} c'), {"y": {"z": 2}})
         self.assertIsNone(jtd_llm.last_json("no json [1, 2]"))
+        # a reply cut inside its object: the nested complete object is not the answer
+        self.assertIsNone(jtd_llm.last_json('{"versions": {"A": "v3"}, "decisions": {"D1": {"label": "app'))
+        self.assertEqual(jtd_llm.last_json('note {A} then {"versions": {"A": "v3"}}'), {"versions": {"A": "v3"}})
         pred = jtd_llm.answer({"versions": ["R1.v1"], "decisions": {"D1": "grant"}, "confidence": 3, "evidence": "E1"})
         self.assertEqual((pred["versions"], pred["decisions"], pred["confidence"], pred["evidence"]), ({}, {}, None, []))
         obj = transcribe(self.cases[0]["input"])
