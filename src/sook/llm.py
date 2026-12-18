@@ -92,6 +92,20 @@ class Generator:
             self.api_url, self.workers = base + "/chat/completions", int(os.environ.get("OPENROUTER_WORKERS", "16"))
             self.usage = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "retries": 0}
             return
+        if backend == "llada":  # a masked-diffusion LM with LLaDA's sampler (sook.lm.dllm; docs/53)
+            import torch
+            from transformers import AutoModel, AutoTokenizer
+            from sook.lm import dllm
+            torch.manual_seed(seed)
+            self.backend, self.diffuse = backend, dllm.load_generate()
+            self.tokenizer = AutoTokenizer.from_pretrained(model, revision=revision, trust_remote_code=True)
+            net = AutoModel.from_pretrained(model, revision=revision, trust_remote_code=True, torch_dtype=torch.bfloat16)
+            if self.adapter:
+                from peft import PeftModel
+                net = PeftModel.from_pretrained(net, self.adapter)
+            self.model = net.to(device or "cuda").eval()
+            self.commit = commit(model, revision)
+            return
         if backend == "auto":
             try:
                 from vllm import LLM  # noqa: F401  (importing the package alone can succeed and LLM fail)
@@ -146,6 +160,9 @@ class Generator:
         if self.backend == "openrouter":
             return self._api(prompts, max_new_tokens, bar)
         texts = [self._render(p, max_new_tokens) for p in prompts]
+        if self.backend == "llada":
+            from sook.lm import dllm
+            return dllm.replies(self.model, self.tokenizer, texts, max_new_tokens, self.diffuse, bar)
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar)
         from vllm import SamplingParams
@@ -153,8 +170,8 @@ class Generator:
 
     def sample(self, prompts, max_new_tokens, n, temperature, seed=0, bar=None, chunk=256):
         """n sampled replies per prompt (a list of n texts each); vLLM seeds every request."""
-        if self.backend == "openrouter":
-            raise NotImplementedError("sampling is only used for own drafts of local adapters")
+        if self.backend in ("openrouter", "llada"):
+            raise NotImplementedError("sampling is only used for own drafts of local AR adapters")
         texts = [self._render(p, max_new_tokens) for p in prompts]
         if self.backend != "vllm":
             return self._hf(texts, max_new_tokens, bar, n=n, temperature=temperature)

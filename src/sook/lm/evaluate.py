@@ -515,7 +515,8 @@ def parse(argv=None):
     p.add_argument("--data", type=Path, default=Path("data/processed/lm"))
     p.add_argument("--factorial", type=Path, default=Path("data/processed/jtd-factorial"))
     p.add_argument("--splits", nargs="+", default=list(SPLITS))
-    p.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter"), default="auto")
+    p.add_argument("--backend", choices=("auto", "vllm", "hf", "openrouter", "llada"), default="auto",
+                   help="llada: a masked-diffusion LM with LLaDA's sampler (docs/53)")
     p.add_argument("--api-extra", help="openrouter: JSON merged into each request, e.g. '{\"reasoning\": {\"enabled\": false}}'")
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--max-new-tokens", type=int, default=512)
