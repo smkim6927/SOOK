@@ -94,6 +94,8 @@ joint: {"A": {"until": "1990-01-13", "by": "promulgated", "through": false}, "B"
 
 ## 5. 실행 순서 (HPC, multi 큐가 끝난 뒤)
 
+12/18: 아래 (1)–(5)는 `experiments/lm/queue-1218.sh`의 단계 1–6으로 묶었다(단계 3 = real-v3 seed 911·123 추가, 단계 t = 표). v3 평가는 처음 평가한 split(ms mt rj rf rk)은 `eval-real-v3`, 나머지(rs ra rc rt)는 `eval-real-v3-rest`에 따로 쓴다: run.sh는 `summary.json`이 있는 폴더를 건너뛰므로 같은 폴더에 split을 더할 수 없다.
+
 ```sh
 cd ~/sumin_data/sook && git pull
 PYTHONPATH=$PWD/src:$PWD ./.venv-lm/bin/python -m unittest tests.test_real_lm tests.test_real_probes tests.test_admit
