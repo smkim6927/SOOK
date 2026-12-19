@@ -179,7 +179,9 @@ def main_tables(runs):
     out = []
     for model, d in MODELS:
         rows = [("Base model", [d, f"{d}-real-v3", f"{d}-real-v2"], ["base"], None, False),
-                ("Base, scope-then-answer prompt", [d, f"{d}-real-v3", f"{d}-real-v2"], ["base-view"], None, False)]
+                ("Base, scope-then-answer prompt", [d, f"{d}-real-v3", f"{d}-real-v2"], ["base-view"], None, False),
+                ("Base, rule prompt", [d, f"{d}-real-v3"], ["base-view-rule"], None, False),
+                ("Base, oracle scope", [d, f"{d}-real-v3"], ["base-view-oracle"], None, False)]  # the program alone
         rows += [(label, [f"{d}-real-v3"], seeds(run), None if run == "cad+" else seeds("cad+"), i == 0)
                  for i, (label, run) in enumerate(TRAINED)]
         for n, columns in enumerate(MAIN):
