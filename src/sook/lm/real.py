@@ -401,9 +401,15 @@ def scope_prompt(data, style="list"):
     return scope_instruction(data, style) + "\n\n" + data["text"]
 
 
+def field(data):
+    """The output id of a single-output case: A, but for the long task the label of the article asked about. Its
+    answer example keys "A", which is also article [A]'s label, and models answer under the label asked (docs/53 §8)."""
+    return data["asked"] if kind(data) == "long" else FIELD
+
+
 def golds(data):
-    """{output: gold value}; one output named A except for the joint task."""
-    return dict(data["gold"]) if isinstance(data["gold"], dict) else {FIELD: data["gold"]}
+    """{output: gold value}; one output (field()) except for the joint task."""
+    return dict(data["gold"]) if isinstance(data["gold"], dict) else {field(data): data["gold"]}
 
 
 def leak_values(data):
@@ -412,12 +418,12 @@ def leak_values(data):
     if leak is None:
         return {}
     gold = golds(data)
-    return {f: v for f, v in (leak if isinstance(leak, dict) else {FIELD: leak}).items() if v is not None and v != gold[f]}
+    return {f: v for f, v in (leak if isinstance(leak, dict) else {field(data): leak}).items() if v is not None and v != gold[f]}
 
 
 def leak_value(data):
     """The single-output form of leak_values; None when the gold is what the late records give."""
-    return leak_values(data).get(FIELD)
+    return leak_values(data).get(field(data))
 
 
 # --- lm examples ----------------------------------------------------------------------------------

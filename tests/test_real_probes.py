@@ -98,6 +98,8 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("2021-01-14에 [B] 조문에 적용되는 판본은?", c11["text"])
         self.assertEqual(R.view_prompt(c11, c11["late_records"], keep_cutoff=True).count("3: 공포"), 0)
         self.assertEqual(R.rule_late(c11, R.read_rule(R.scope_rule(c11), c11)), c11["late_records"])
+        ex = R.example(dict(c11, task="long"), "rl")  # scored under the label of the article asked about
+        self.assertEqual((ex["gold"], ex["negatives"][0]["outputs"]), ({"B": "B2"}, {"B": "B3"}))
 
     def test_reasons(self):
         cells = statute("2013-10-26")
