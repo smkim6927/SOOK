@@ -230,8 +230,10 @@ def probe_tables(runs, model_dir="lm-Qwen3-8B-real-v3"):
                  [("Role", ["all 4", "twins", "leaked (effect)", "apply (promulg.)"]),
                   ("Long, all 4", ["4 art.", "10 art.", "20 art."]), ("Long", ["leaked"])])
     base = [("Base model", ["base"]), ("Base, list prompt", ["base-view"]), ("Base, rule prompt", ["base-view-rule"])]
-    for i, (label, names) in enumerate(base + [(lab, [f"{run}-s777"]) for lab, run in methods]):
-        rr, rl = runs.find([model_dir], names, "rr-test"), runs.find([model_dir], names, "rl-test")
+    rows = [(label, model_dir, names) for label, names in base + [(lab, [f"{run}-s777"]) for lab, run in methods]]
+    rows.append(("Ours: rule, + role families in training", f"{model_dir}-with-rr", ["view-rule-s777"]))  # docs/53 §9
+    for i, (label, d, names) in enumerate(rows):
+        rr, rl = runs.find([d], names, "rr-test"), runs.find([d], names, "rl-test")
         cells = [pct(runs.value(rr, "rr-test", "all4")), pct(twins(rr[0], "rr-test")) if rr else "-",
                  pct(runs.value(rr, "rr-test", "leaked", "basis_effective")),
                  pct(runs.value(rr, "rr-test", "apply", "basis_promulgated"), True)]
